@@ -353,6 +353,9 @@ struct QuantityControl: View {
     @State private var editText: String = ""
     @FocusState private var isFocused: Bool
 
+    /// 一次最多加 999 千颗：换成颗数不超过 6 位，跟其它数量输入一致（见 `BrandStock.maxInputDigits`）。
+    private static let maxQuantity: Double = 999
+
     var displayText: String {
         if quantity == Double(Int(quantity)) {
             return "\(Int(quantity))"
@@ -391,9 +394,14 @@ struct QuantityControl: View {
                 .background(Theme.ColorToken.Surface.subtle)
                 .cornerRadius(Theme.Radius.sm)
                 .focused($isFocused)
-                .onChange(of: editText) { _, newValue in
+                .onChange(of: editText) { oldValue, newValue in
                     // 过滤只允许数字和小数点
                     let filtered = newValue.filter { $0.isNumber || $0 == "." }
+                    // 超过上限整段不收，保持原值，免得悄悄存成另一个数
+                    if let value = Double(filtered), value > Self.maxQuantity {
+                        editText = oldValue
+                        return
+                    }
                     if filtered != newValue {
                         editText = filtered
                     }
@@ -409,6 +417,7 @@ struct QuantityControl: View {
                 } else {
                     quantity = ceil(quantity)
                 }
+                quantity = min(quantity, Self.maxQuantity)
                 editText = displayText
             } label: {
                 Image(systemName: "plus")
