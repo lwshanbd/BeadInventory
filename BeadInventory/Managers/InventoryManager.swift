@@ -283,6 +283,8 @@ class InventoryManager: ObservableObject {
     private struct InitialPersistentLoadResult: Sendable {
         var brands: [Brand]? = nil
         var brandStocks: [BrandStock]? = nil
+        /// 库里存的数量超出 `BrandStock.maxCount` 的库存行（读进内存时已经收过上限）
+        var outOfRangeStockIDs: Set<UUID> = []
         var projects: [ProjectRecord]? = nil
         var customColors: [CustomColor]? = nil
         var projectIDsWithFinishedImage: Set<UUID>? = nil
@@ -740,15 +742,18 @@ class InventoryManager: ObservableObject {
             }
             saveData()
 
-            // 记录历史（仅当不是撤回操作导致的负数调整时）
-            if amount > 0 {
+            // 记录历史（仅当不是撤回操作导致的负数调整时）。
+            // 记实际加上的量：库存碰到 `BrandStock.maxCount` 时会被收住，记请求量的话，
+            // 撤回会把用户原有的库存也减掉。一颗都没加上就不记。
+            let applied = brandStocks[index].stock - oldStock
+            if amount > 0, applied != 0 {
                 historyManager.recordStockChange(
                     type: .stockAdd,
                     brandId: brandId,
                     mardCode: mardCode,
                     oldValue: oldStock,
                     newValue: brandStocks[index].stock,
-                    changeAmount: amount
+                    changeAmount: applied
                 )
             }
         }
@@ -766,14 +771,18 @@ class InventoryManager: ObservableObject {
         let oldUsed = brandStocks[index].used
         brandStocks[index].used += amount
         saveData()
-        historyManager.recordStockChange(
-            type: .stockDeduct,
-            brandId: brandId,
-            mardCode: mardCode,
-            oldValue: oldUsed,
-            newValue: brandStocks[index].used,
-            changeAmount: amount
-        )
+        // 跟 addStock 一样记实际变化量，碰到上限没变就不记
+        let applied = brandStocks[index].used - oldUsed
+        if applied != 0 {
+            historyManager.recordStockChange(
+                type: .stockDeduct,
+                brandId: brandId,
+                mardCode: mardCode,
+                oldValue: oldUsed,
+                newValue: brandStocks[index].used,
+                changeAmount: applied
+            )
+        }
         return true
     }
 
@@ -812,7 +821,6 @@ class InventoryManager: ObservableObject {
     @discardableResult
     func importStock(brandId: UUID, items: [(colorCode: String, quantity: Int)], unhideColors: Bool = true) -> Int {
         var successCount = 0
-        var totalAdded = 0
 
         // 品牌使用的色号体系（决定如何把用户输入码翻译为 mardCode）
         let colorSystem = brands.first(where: { $0.id == brandId })?.colorSystem ?? .mard
@@ -833,7 +841,6 @@ class InventoryManager: ObservableObject {
             }) {
                 let oldStock = brandStocks[index].stock
                 brandStocks[index].stock += item.quantity
-                totalAdded += item.quantity
 
                 // 自动取消隐藏
                 if unhideColors && brandStocks[index].isHidden {
@@ -842,15 +849,18 @@ class InventoryManager: ObservableObject {
 
                 successCount += 1
 
-                // 记录历史
-                historyManager.recordStockChange(
-                    type: .stockAdd,
-                    brandId: brandId,
-                    mardCode: mardCode,
-                    oldValue: oldStock,
-                    newValue: brandStocks[index].stock,
-                    changeAmount: item.quantity
-                )
+                // 记录历史：记实际加上的量（见 addStock），碰到上限没变就不记
+                let applied = brandStocks[index].stock - oldStock
+                if applied != 0 {
+                    historyManager.recordStockChange(
+                        type: .stockAdd,
+                        brandId: brandId,
+                        mardCode: mardCode,
+                        oldValue: oldStock,
+                        newValue: brandStocks[index].stock,
+                        changeAmount: applied
+                    )
+                }
             }
         }
 
@@ -1775,12 +1785,22 @@ class InventoryManager: ObservableObject {
 
             do {
                 let descriptor = FetchDescriptor<SDBrandStock>()
-                let loaded = try context.fetch(descriptor).map { $0.toStruct() }
+                let rows = try context.fetch(descriptor)
+                let loaded = rows.map { $0.toStruct() }
                 result.brandStocks = loaded
+                result.outOfRangeStockIDs = Set(rows.lazy.filter {
+                    $0.stock != BrandStock.clamped($0.stock) || $0.used != BrandStock.clamped($0.used)
+                }.map(\.id))
                 AppLogger.shared.info("InventoryManager", "load_stocks_success", metadata: [
                     "count": loaded.count,
                     "execution": "background"
                 ])
+                if !result.outOfRangeStockIDs.isEmpty {
+                    AppLogger.shared.warning("InventoryManager", "load_stocks_clamped", metadata: [
+                        "count": result.outOfRangeStockIDs.count,
+                        "execution": "background"
+                    ])
+                }
             } catch {
                 result.errors["stocks"] = "\(error)"
                 AppLogger.shared.error("InventoryManager", "load_stocks_failed", metadata: [
@@ -2151,6 +2171,12 @@ class InventoryManager: ObservableObject {
             UserDefaults.standard.set(true, forKey: hasExistingDataKey)
         }
         refreshBaselines()
+        // 库里存着上限之外的数（比如 10^18）：内存里已经收成 maxCount，但基线也是收过的值，
+        // saveData 会当成没改动，库和 iCloud 里就一直留着原来的大数，同账号下没升级的设备照样崩。
+        // 把这几条从基线里拿掉，下次存盘（切后台也会存）就把收过的值写回去。
+        for id in result.outOfRangeStockIDs {
+            baselineStocksByID.removeValue(forKey: id)
+        }
         fixProjectConsistency()
         logInfo("load_data_completed", metadata: [
             "brands": brands.count,
@@ -2568,7 +2594,10 @@ class InventoryManager: ObservableObject {
                     let changedLocally = baseline == nil || baseline != stock
 
                     if let existing = existingStockByID[stock.id] {
-                        guard changedLocally else { continue }
+                        // 库里还是上限之外的数（比如别的设备同步过来的），就算本地没改也写回收过的值
+                        let storedOutOfRange = existing.stock != BrandStock.clamped(existing.stock)
+                            || existing.used != BrandStock.clamped(existing.used)
+                        guard changedLocally || storedOutOfRange else { continue }
                         existing.brandId = stock.brandId
                         existing.mardCode = stock.mardCode
                         existing.stock = stock.stock
