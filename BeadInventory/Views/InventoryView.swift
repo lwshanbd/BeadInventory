@@ -1422,6 +1422,12 @@ struct EditStockSheet: View {
                 .font(.system(size: 18, weight: .semibold).monospacedDigit())
                 .foregroundStyle(Theme.ColorToken.Text.primary)
                 .focused($isInputFocused)
+                .onChange(of: text.wrappedValue) { oldValue, newValue in
+                    // 只管用户打进来的：打开时填入的现有数量（那时还没聚焦）原样显示
+                    guard isInputFocused else { return }
+                    let sanitized = BrandStock.sanitizedAmountText(old: oldValue, new: newValue)
+                    if sanitized != newValue { text.wrappedValue = sanitized }
+                }
             Spacer()
             Image(systemName: "pencil")
                 .font(.system(size: 13))

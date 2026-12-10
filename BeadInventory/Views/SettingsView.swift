@@ -93,6 +93,10 @@ struct SettingsView: View {
                             .keyboardType(.asciiCapableNumberPad)
                             .multilineTextAlignment(.trailing)
                             .frame(width: 80)
+                            .onChange(of: defaultStock) { oldValue, newValue in
+                                let sanitized = BrandStock.sanitizedAmountText(old: oldValue, new: newValue)
+                                if sanitized != newValue { defaultStock = sanitized }
+                            }
                     }
 
                     Button {

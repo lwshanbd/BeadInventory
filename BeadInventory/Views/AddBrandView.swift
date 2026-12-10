@@ -13,7 +13,7 @@ struct AddBrandView: View {
 
     @State private var brandName = ""
     @State private var selectedColorSystem: ColorSystem = .mard
-    @State private var defaultStock = 1000
+    @State private var defaultStock = "1000"
     @State private var selectedPreset: ColorPreset = .all
     @State private var customSelectedColors: Set<String> = []
     @State private var showingColorSelection = false
@@ -115,10 +115,14 @@ struct AddBrandView: View {
                         HStack {
                             Text("每色库存")
                             Spacer()
-                            TextField("1000", value: $defaultStock, format: .number)
+                            TextField("1000", text: $defaultStock)
                                 .keyboardType(.asciiCapableNumberPad)
                                 .multilineTextAlignment(.trailing)
                                 .frame(width: 80)
+                                .onChange(of: defaultStock) { oldValue, newValue in
+                                    let sanitized = BrandStock.sanitizedAmountText(old: oldValue, new: newValue)
+                                    if sanitized != newValue { defaultStock = sanitized }
+                                }
                             Text("颗")
                                 .foregroundColor(.secondary)
                         }
@@ -127,14 +131,14 @@ struct AddBrandView: View {
                         HStack(spacing: 12) {
                             ForEach([500, 1000, 2000, 5000], id: \.self) { amount in
                                 Button {
-                                    defaultStock = amount
+                                    defaultStock = String(amount)
                                 } label: {
                                     Text("\(amount)")
                                         .font(.caption)
                                         .padding(.horizontal, 12)
                                         .padding(.vertical, 6)
-                                        .background(defaultStock == amount ? Theme.ColorToken.Morandi.latte : Theme.ColorToken.Surface.subtle)
-                                        .foregroundColor(defaultStock == amount ? .white : .primary)
+                                        .background(defaultStock == String(amount) ? Theme.ColorToken.Morandi.latte : Theme.ColorToken.Surface.subtle)
+                                        .foregroundColor(defaultStock == String(amount) ? .white : .primary)
                                         .cornerRadius(Theme.Radius.sm)
                                 }
                                 .buttonStyle(.plain)
@@ -283,7 +287,7 @@ struct AddBrandView: View {
             } else {
                 selectedColors = selectedPreset.colorCodes // 使用预设的色号集合
             }
-            initialStock = defaultStock
+            initialStock = Int(defaultStock) ?? 1000
         }
 
         let brand = inventoryManager.addBrand(

@@ -63,6 +63,10 @@ struct HiddenColorsManageView: View {
                             .keyboardType(.asciiCapableNumberPad)
                             .multilineTextAlignment(.trailing)
                             .frame(width: 80)
+                            .onChange(of: defaultUnhideStock) { oldValue, newValue in
+                                let sanitized = BrandStock.sanitizedAmountText(old: oldValue, new: newValue)
+                                if sanitized != newValue { defaultUnhideStock = sanitized }
+                            }
                     }
                 } footer: {
                     Text("取消隐藏时，色号将恢复为此库存数量")
