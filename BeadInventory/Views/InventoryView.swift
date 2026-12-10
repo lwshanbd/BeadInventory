@@ -1093,8 +1093,14 @@ struct EditStockSheet: View {
     private static let maxDeltaMagnitude = 999_999
 
     /// 调整后预览剩余。扣过头时如实显示负数，跟存进去的一致
+    ///
+    /// 按保存时的路子算（`applyAdjustment`）：加的进总库存，减的进已使用，两边各自过
+    /// `BrandStock` 的上限。直接 `currentAvailable + adjustDelta` 的话，库存已在上限时
+    /// 预览会比实际存进去的多。
     var previewRemaining: Int {
-        currentAvailable + adjustDelta
+        let stock = BrandStock.clamped(currentStock + max(adjustDelta, 0))
+        let used = BrandStock.clamped(currentUsed + max(-adjustDelta, 0))
+        return stock - used
     }
 
     /// 用量百分比
