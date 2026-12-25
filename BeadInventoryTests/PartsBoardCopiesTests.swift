@@ -76,6 +76,114 @@ final class PartsBoardCopiesTests: XCTestCase {
         XCTAssertEqual(result.boards.flatMap(\.placements).count, 3)
     }
 
+    /// 「镜像复制」排出来是一正一反；关掉镜像、取消复制，已经摆在板上的那份也得跟着变。
+    func testMirroredCopyFollowsThroughToBoards() {
+        var part = makeLPart()
+        var boards: [PartsBoard] = []
+        PartCopyEdit.addMirrored.apply(to: &part, boards: &boards)
+        XCTAssertEqual(PartsBoardPacker.Piece.keeping([part], from: []).map(\.mirrored), [false, true])
+        // 原来那份已经在板上：缺的就是镜像那份
+        XCTAssertEqual(PartsBoardPacker.missingMirrors(of: part, placed: [false]), [true])
+
+        boards = [PartsBoard(size: BeadBoardSize(cols: 20, rows: 20), placements: [
+            PartPlacement(partId: part.id, col: 1, row: 1, mirrored: true),
+            PartPlacement(partId: part.id, col: 6, row: 1)
+        ])]
+        PartCopyEdit.setMirrored(false).apply(to: &part, boards: &boards)
+        XCTAssertEqual(PartCopyEdit.placedMirrors(of: part.id, in: boards), [false, false])
+        XCTAssertFalse(PartCopyEdit.isCopyMirrored(part, boards: boards))
+        PartCopyEdit.setMirrored(true).apply(to: &part, boards: &boards)
+        XCTAssertEqual(PartCopyEdit.placedMirrors(of: part.id, in: boards), [false, true])
+
+        PartCopyEdit.remove.apply(to: &part, boards: &boards)
+        XCTAssertEqual(part.copyCount, 1)
+        XCTAssertEqual(PartCopyEdit.placedMirrors(of: part.id, in: boards), [false])
+    }
+
+    /// 排好板再改：留下的是原件、朝向不变，只作废这个零件自己的勾，取下再摆不会自己翻。
+    func testEditingCopiesAfterPackingKeepsOriginal() {
+        func board(_ flags: [Bool], of part: BeadPart) -> [PartsBoard] {
+            [PartsBoard(size: BeadBoardSize(cols: 40, rows: 40), placements: flags.enumerated().map {
+                PartPlacement(partId: part.id, col: 1 + $0.offset * 6, row: 1, mirrored: $0.element)
+            })]
+        }
+        func mirrors(_ part: BeadPart, _ boards: [PartsBoard]) -> [Bool] {
+            PartCopyEdit.placedMirrors(of: part.id, in: boards)
+        }
+        var pair = makeLPart()
+        var none: [PartsBoard] = []
+        PartCopyEdit.addMirrored.apply(to: &pair, boards: &none)
+        XCTAssertEqual(PartsBoardPacker.missingMirrors(of: pair, placed: [true]), [false])
+
+        // 别的零件用的色号，勾要留着
+        let ownKey = pair.cells.joined().first(where: \.needsBead)!.groupKey
+        var part = pair
+        var boards = board([false, true], of: part)
+        boards[0].doneColors = [ownKey: 8, "别的色号": 3]
+        PartCopyEdit.setMirrored(false).apply(to: &part, boards: &boards)
+        XCTAssertEqual(boards[0].doneColors, ["别的色号": 3])
+
+        // 先取下了原件，板上只剩镜像那份
+        part = pair
+        boards = board([true], of: part)
+        PartCopyEdit.remove.apply(to: &part, boards: &boards)
+        XCTAssertEqual(mirrors(part, boards), [false])
+
+        // 整板镜像过：翻过来的那份才是原件
+        for edit in [PartCopyEdit.remove, .setMirrored(false)] {
+            part = pair
+            boards = board([true, false], of: part)
+            PartCopyEdit.syncMirrors(of: &part, before: [false, true], boards: boards)
+            edit.apply(to: &part, boards: &boards)
+            XCTAssertEqual(Set(mirrors(part, boards)), [true])
+        }
+
+        // 复制之前就在板上翻过原件
+        part = makeLPart()
+        boards = board([true], of: part)
+        PartCopyEdit.addMirrored.apply(to: &part, boards: &boards)
+        XCTAssertEqual(PartsBoardPacker.missingMirrors(of: part, placed: [true]), [false])
+        boards = board([true, false], of: part)
+        PartCopyEdit.remove.apply(to: &part, boards: &boards)
+        XCTAssertEqual(mirrors(part, boards), [true])
+
+        // 在板上把镜像那份翻正，取下一份再摆还是正的
+        part = pair
+        boards = board([false, false], of: part)
+        PartCopyEdit.syncMirrors(of: &part, before: [false, true], boards: boards)
+        XCTAssertEqual(PartsBoardPacker.missingMirrors(of: part, placed: [false]), [false])
+
+        // 三份里取消掉镜像那份，之后也不再翻
+        part = pair
+        part.copies = 3
+        boards = board([true, false, false], of: part)
+        PartCopyEdit.remove.apply(to: &part, boards: &boards)
+        XCTAssertEqual(mirrors(part, boards), [false, false])
+        XCTAssertEqual(PartsBoardPacker.missingMirrors(of: part, placed: [false]), [false])
+    }
+
+    /// 翻过来豆子还占原来那块地方：左右留白不一样的零件不能挪位。
+    func testMirroringInPlaceKeepsOccupiedArea() {
+        var part = makeLPart()
+        part.cells = part.cells.map { [.empty, .empty] + $0 }
+        part.cols += 2
+        part.copies = 2
+        part.mirrorsCopy = true
+        var boards = [PartsBoard(size: BeadBoardSize(cols: 40, rows: 40), placements: [
+            PartPlacement(partId: part.id, col: 1, row: 1),
+            PartPlacement(partId: part.id, col: 20, row: 9, turns: 1, mirrored: true)
+        ])]
+        func corners() -> [[Int]] {
+            boards[0].placements.map {
+                let shape = part.footprint(for: $0)
+                return [$0.col + shape.minCol, $0.row + shape.minRow]
+            }
+        }
+        let before = corners()
+        PartCopyEdit.setMirrored(false).apply(to: &part, boards: &boards)
+        XCTAssertEqual(corners(), before)
+    }
+
     /// 老图纸的摆放 JSON 里没有镜像字段，照样解得出来，而且算没翻。
     func testLegacyPlacementWithoutMirrorFieldDecodes() throws {
         let json = #"{"id":"\#(UUID().uuidString)","partId":"\#(UUID().uuidString)","col":2,"row":3,"turns":1}"#

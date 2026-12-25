@@ -176,6 +176,8 @@ struct PartsSheetFlowView: View {
         /// 所以刻意不跟上面那条共用 —— 标题和按钮都不一样，混用会出现
         /// 「标题说有零件没看成、正文说一个也没找到」，而且默认按钮会把人送进一个空清单。
         case detectFoundNothing
+        /// 库存已经扣过了，这时多拼一份不会补扣，得让他知道。
+        case copyNotDeducted
 
         var id: String {
             switch self {
@@ -188,6 +190,7 @@ struct PartsSheetFlowView: View {
             case .legendNote(let text): return "legend:\(text)"
             case .skippedPagesNote(let text): return "skipped:\(text)"
             case .detectFoundNothing: return "empty"
+            case .copyNotDeducted: return "copyNotDeducted"
             }
         }
     }
@@ -449,6 +452,12 @@ struct PartsSheetFlowView: View {
                 return Alert(
                     title: Text("该范围内未找到零件"),
                     message: Text("请将框移动到有零件的区域后重试，原有零件数据仍会保留。"),
+                    dismissButton: .cancel(Text("知道了"))
+                )
+            case .copyNotDeducted:
+                return Alert(
+                    title: Text("新增的一份未扣减库存"),
+                    message: Text("此项目已扣减过库存，多拼的一份请在库存中手动调整。"),
                     dismissButton: .cancel(Text("知道了"))
                 )
             }
@@ -994,6 +1003,8 @@ struct PartsSheetFlowView: View {
                             path = [.list, .cellSize, .baseColor]
                         }
                     },
+                    onEditCopy: { editCopy(of: $0, $1) },
+                    isCopyMirrored: { PartCopyEdit.isCopyMirrored($0, boards: boards) },
                     focusPartId: regridTarget,
                     resumePartId: lastGridPartId,
                     onLeavePart: {
@@ -1080,6 +1091,26 @@ struct PartsSheetFlowView: View {
             get: { calibrations.indices.contains(page) ? calibrations[page] : nil },
             set: { if calibrations.indices.contains(page) { calibrations[page] = $0 } }
         )
+    }
+
+    /// 「量格子」那屏的镜像复制。零件和板上的摆放一起改，见 `PartCopyEdit`。
+    private func editCopy(of partId: UUID, _ edit: PartCopyEdit) {
+        guard let index = parts.firstIndex(where: { $0.id == partId }) else { return }
+        var part = parts[index]
+        var updated = boards
+        edit.apply(to: &part, boards: &updated)
+        dirty = true
+        parts[index] = part
+        boards = updated
+        if case .addMirrored = edit {
+            // 多出来的那份还没拼，这个零件就不算组装完了
+            assembled.remove(partId)
+        }
+        let saved = persist()
+        if case .addMirrored = edit, saved,
+           inventoryManager.projects.first(where: { $0.id == project.id })?.isPlanned == false {
+            prompt = .copyNotDeducted
+        }
     }
 
     /// 只有这一张图纸上的零件。写回时换掉这一张的那一段，别的张原样不动、顺序不变。

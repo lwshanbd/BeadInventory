@@ -193,10 +193,24 @@ struct BeadPart: Identifiable, Codable, Equatable, Sendable {
     /// 一声不响地没掉 —— 少拼一个零件、少扣一份豆子，而屏幕上一个字都不会提。
     ///
     /// 扣多少颗豆子按它算（见 `PartsSheetUsage`）。哪几份是镜像的不在这儿，那是每份
-    /// 摆在板上的事，记在 `PartPlacement.mirrored` 上。
+    /// 摆在板上的事，记在 `PartPlacement.mirrored` 上；还没摆的看 `mirrorsCopy`。
     ///
     /// **Optional 是为了老数据**（理由同 `gridConfirmed`）。
     var copies: Int?
+
+    /// 复制出来的那份要镜像。在「量格子」那屏点「镜像复制」时记下，那时候板子多半还没排，
+    /// 没有摆放可记。排板时按它决定还没摆的那份翻不翻（见 `PartsBoardPacker.missingMirrors`）；
+    /// 摆上板之后以那一份的 `PartPlacement.mirrored` 为准，在板上翻过会写回这里
+    /// （见 `PartCopyEdit.syncMirrors`）。
+    ///
+    /// **Optional 是为了老数据**（理由同 `gridConfirmed`）。
+    var mirrorsCopy: Bool?
+
+    /// 原来那份在板上是翻过来的。有人照图纸的镜像拼，整块板点过「镜像」，这时翻过来的才是原件，
+    /// 没翻的反而是复制出来的。取消复制、关掉镜像时靠它认出该留哪一份。只有一份时恒为 nil。
+    ///
+    /// **Optional 是为了老数据**（理由同 `gridConfirmed`）。
+    var originalMirrored: Bool?
 
     /// 这个零件在第几张图纸上（从 0 数）。`bounds`、`gridRect` 都是相对**那一张**图归一化的。
     ///
@@ -261,6 +275,8 @@ struct BeadPart: Identifiable, Codable, Equatable, Sendable {
 
     /// 要拼几份。「一份」有 nil 和 1 两种存法，别的地方一律问这里，不要自己判 `copies`。
     var copyCount: Int { max(1, copies ?? 1) }
+
+    var isOriginalMirrored: Bool { originalMirrored == true }
 
     /// 在第几张图纸上。见 `page`。
     var pageIndex: Int { page ?? 0 }
