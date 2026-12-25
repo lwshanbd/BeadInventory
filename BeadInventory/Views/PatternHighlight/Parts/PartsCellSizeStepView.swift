@@ -113,6 +113,9 @@ struct PartsCellSizeStepView: View {
     var orderOffset = 0
     /// 后面还有要对的图纸。这时对完这一张按下去是翻到下一张，不是去判色，按钮得照实说。
     var hasNextPage = false
+    /// 「下一个」跳过已经对好的零件。分区对齐之后只剩零星几个没对上，
+    /// 中间那几十个不该让他一个一个按过去。
+    var skipsAligned = false
     /// 所有图纸上一共几个零件。「跳转到零件」按整个零件清单的编号认，不只认这一张上的。
     /// nil = 只有一张图纸。
     var totalPartCount: Int?
@@ -890,7 +893,7 @@ struct PartsCellSizeStepView: View {
                             // 对完一个存一个。四十九个零件是能横跨好几天的活，
                             // 不能等走到最后一个才落盘。
                             onConfirmPart()
-                            sampleIndex += 1
+                            if let next = nextSampleIndex { sampleIndex = next }
                         }
                     }
                 } label: {
@@ -921,7 +924,14 @@ struct PartsCellSizeStepView: View {
     }
 
     /// 是不是最后一个要看的零件
-    private var isLastSample: Bool { sampleIndex >= samples.count - 1 }
+    private var isLastSample: Bool { nextSampleIndex == nil }
+
+    /// 主按钮翻到哪一个。跳过对好的时，前面还有漏下的（比如按编号跳着看过）会绕回去。
+    private var nextSampleIndex: Int? {
+        guard skipsAligned else { return sampleIndex + 1 < samples.count ? sampleIndex + 1 : nil }
+        let pending = samples.indices.filter { $0 != sampleIndex && !isLocked(samples[$0]) }
+        return pending.first { $0 > sampleIndex } ?? pending.first
+    }
 
     /// 能跳到哪些编号。有别的图纸时是整个零件清单，否则只是这一张上的。
     private var jumpRange: ClosedRange<Int> {

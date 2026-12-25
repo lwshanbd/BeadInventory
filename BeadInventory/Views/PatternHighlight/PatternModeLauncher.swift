@@ -31,6 +31,9 @@ import SwiftUI
 enum PatternMode: String, Codable, Sendable {
     case single
     case parts
+    /// 分区对齐模式：同一个区的零件在同一张网格上，每个区只对一次格子。
+    /// 数据跟 `parts` 存在同一列（见 `BeadPartsSheet.isSheetAligned`）。
+    case aligned
 }
 
 // MARK: - 本机最近打开记录
@@ -104,7 +107,11 @@ struct PatternWorkSummary: Equatable, Sendable {
     let updatedAt: Date
 
     var modeName: String {
-        mode == .single ? String(localized: "单图纸") : String(localized: "多零件")
+        switch mode {
+        case .single: return String(localized: "单图纸")
+        case .parts: return String(localized: "多零件")
+        case .aligned: return String(localized: "分区对齐")
+        }
     }
 
     /// - Parameter finishedAt: 项目的拼完时间（见 `ProjectImageLoader.patternWork(for:)`）。两种模式共用这一个。
@@ -118,7 +125,7 @@ struct PatternWorkSummary: Equatable, Sendable {
 
     static func parts(_ sheet: BeadPartsSheet, finishedAt: Date?) -> PatternWorkSummary {
         PatternWorkSummary(
-            mode: .parts,
+            mode: sheet.isSheetAligned ? .aligned : .parts,
             stage: finishedAt == nil ? .inProgress : .finished,
             updatedAt: max(sheet.lastUpdatedAt, finishedAt ?? .distantPast)
         )
@@ -348,7 +355,7 @@ enum PatternFinishLoader {
                 switch mode {
                 case .single:
                     if case .loaded(let sheet) = await loader.partsSheet(for: projectId) { legacy = sheet.finishedAt }
-                case .parts:
+                case .parts, .aligned:
                     if case .loaded(let grid) = await loader.patternGridLoad(for: projectId) { legacy = grid.finishedAt }
                 }
             }
@@ -425,7 +432,8 @@ private struct PatternModeLauncherModifier: ViewModifier {
             .sheet(isPresented: $showsPicker, onDismiss: openPendingMode) {
                 PatternModeSelectionSheet(
                     onSelectSinglePattern: { pendingMode = .single },
-                    onSelectMultiPart: { pendingMode = .parts }
+                    onSelectMultiPart: { pendingMode = .parts },
+                    onSelectAligned: { pendingMode = .aligned }
                 )
             }
             .fullScreenCover(item: $running, onDismiss: flowDismissed) { run in
@@ -457,8 +465,8 @@ private struct PatternModeLauncherModifier: ViewModifier {
             case .single:
                 SinglePatternFlowView(project: project, onFinished: { finishedTapped = true })
                     .environmentObject(inventoryManager)
-            case .parts:
-                PartsSheetFlowView(project: project, onFinished: { finishedTapped = true })
+            case .parts, .aligned:
+                PartsSheetFlowView(project: project, alignsSheet: run.mode == .aligned, onFinished: { finishedTapped = true })
                     .environmentObject(inventoryManager)
             }
         } else {

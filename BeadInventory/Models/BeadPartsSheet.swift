@@ -444,6 +444,11 @@ struct BeadPartsSheet: Codable, Equatable, Sendable {
     /// 留着它只为读出老数据：概况拿它兜底，打开流程时搬到项目上（见 `PatternFinishLoader`）。
     /// 还没搬成功时流程存进度会原样带回去，「移回正在拼」时清掉。
     var finishedAt: Date?
+    /// 「分区对齐模式」里每张图纸分的区和各自的网格，下标 = 第几张。nil = 这份是多零件模式做的。
+    /// 两种模式共用这一列，靠它认出是谁的，见 `PartsSheetFlowView` 头注释。
+    /// Optional 是为了老数据（理由见 `boards`）。
+    var sheetZones: [[PartsGridBlock]]?
+    var isSheetAligned: Bool { sheetZones != nil }
     var lastUpdatedAt: Date
 
     init(

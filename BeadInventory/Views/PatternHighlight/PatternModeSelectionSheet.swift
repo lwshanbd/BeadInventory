@@ -2,7 +2,7 @@
 //  PatternModeSelectionSheet.swift
 //  BeadInventory
 //
-//  拼图模式 - 入口分流页：单图纸 / 多零件
+//  拼图模式 - 入口分流页：单图纸 / 多零件 / 分区对齐
 //
 //  「拼图模式」原来是一个按钮直接进单张图纸的标定/高亮流程。立体拼图的图纸
 //  通常是好几张零件图拼起来的，跟单图纸是两套用法，所以入口在这里分成两个
@@ -20,6 +20,9 @@ struct PatternModeSelectionSheet: View {
 
     /// 选「多零件模式」。跳转时机同上。
     let onSelectMultiPart: () -> Void
+
+    /// 选「分区对齐模式」。跳转时机同上。
+    let onSelectAligned: () -> Void
 
     @Environment(\.dismiss) private var dismiss
 
@@ -60,6 +63,17 @@ struct PatternModeSelectionSheet: View {
                         showsChevron: true
                     ) {
                         onSelectMultiPart()
+                        dismiss()
+                    }
+
+                    PatternModeOptionCard(
+                        icon: "squareshape.split.3x3",
+                        tint: Theme.ColorToken.Morandi.sage,
+                        title: "分区对齐模式",
+                        subtitle: "零件按区画在同一张网格上，每个区只需对齐一次",
+                        showsChevron: true
+                    ) {
+                        onSelectAligned()
                         dismiss()
                     }
                 }
@@ -148,6 +162,6 @@ private struct PatternModeOptionCard: View {
 #Preview {
     Color.clear
         .sheet(isPresented: .constant(true)) {
-            PatternModeSelectionSheet(onSelectSinglePattern: {}, onSelectMultiPart: {})
+            PatternModeSelectionSheet(onSelectSinglePattern: {}, onSelectMultiPart: {}, onSelectAligned: {})
         }
 }

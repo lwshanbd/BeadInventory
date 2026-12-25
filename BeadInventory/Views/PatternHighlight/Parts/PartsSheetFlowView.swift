@@ -15,6 +15,17 @@
 //      拼豆板       零件分别摆在第几块板的第几格
 //      组装         板子拼好了，照着图纸粘零件：点图纸上哪块，告诉你它在哪块板上
 //
+//  ## 分区对齐模式
+//
+//  整张图、或者图上的一个区里，零件都画在同一张网格上时，不用一个零件一个零件地对格子。那是单独的一种模式
+//  （`PatternMode.aligned`，这里是 `alignsSheet`），跟多零件模式共用这个容器，差别只有两处：
+//
+//      圈零件区之后先去「分区对齐」（`PartsSheetGridStepView`），每个区对一次，再到零件清单
+//      清单之后只有没对上的零件才去「量格子」，全对上了就直接去底色
+//
+//  多零件模式的步骤一步都不受影响。两种模式的数据存在同一列，用 `isSheetAligned` 区分是谁做的；
+//  一个项目只留一份，换模式重新识别之前要先问（见 `replacesOtherMode`）。
+//
 //  ## 这里曾经有一屏「图纸调色板」（排在零件清单后面），已经删掉
 //
 //  那一屏按像素占比列出图上的十几种颜色（「H7 占 10.6%」）让用户认领色号。
@@ -33,6 +44,8 @@ import SwiftUI
 
 struct PartsSheetFlowView: View {
     let project: ProjectRecord
+    /// 分区对齐模式。false = 多零件模式。
+    var alignsSheet = false
     /// 点了「拼完了」，存好之后、关掉之前调用。
     /// 入口那边拿它问一句「要扣减库存吗」，见 `PatternModeLauncher`。
     var onFinished: (() -> Void)? = nil
@@ -54,6 +67,12 @@ struct PartsSheetFlowView: View {
     @State private var regionPage = 0
     @State private var cellSizePage = 0
     @State private var baseColorPage = 0
+    /// 分区对齐停在第几张
+    @State private var sheetGridPage = 0
+    /// 分区对齐时每张图纸分了哪几块、各自的网格。跟着进度一起存，下次打开不用重新量、重新圈。
+    @State private var sheetBlocks: [Int: [PartsGridBlock]] = [:]
+    /// 上次按下「下一步」时套到零件上的分区
+    @State private var appliedBlocks: [Int: [PartsGridBlock]] = [:]
     /// 有字节但解不出图。跟「这个项目本来就没有图」是两回事，说法也不一样。
     @State private var imageUnreadable = false
     /// 零件区的高清版。圈完区之后现裁，后面所有步骤（找零件 / 量格子 / 判色 / 抠格子）都用它。
@@ -130,6 +149,9 @@ struct PartsSheetFlowView: View {
     /// alert 的 `isPresented`，于是「重新做一遍」那个按钮体是空的 `{}` —— 解锁靠的是
     /// 关闭 alert 的副作用，一旦弹窗改成别的形式它就真成了空按钮。
     @State private var overwriteBlocked = false
+    /// 项目里现在存的是另一种模式的进度。重新识别出零件之前一个字节都不写，
+    /// 用户只是进来看一眼就退出，那份进度还得在。
+    @State private var replacesOtherMode = false
     /// 现在这批零件是按哪几块零件区找出来的。用来判断「用户是不是只是退回来看看」。
     @State private var detectedROIs: [CGRect]?
     /// 工作图换过几次源。补完原图会 +1，让「零件区没变就不用重找」那条判断知道
@@ -138,7 +160,7 @@ struct PartsSheetFlowView: View {
     /// 这批零件是在第几代工作图上找出来的。
     @State private var detectedGeneration = 0
 
-    enum Step: Hashable { case list, cellSize, baseColor, review, board, assembly }
+    enum Step: Hashable { case sheetGrid, list, cellSize, baseColor, review, board, assembly }
 
     /// 现在要跟用户说的那一句话。
     ///
@@ -161,6 +183,8 @@ struct PartsSheetFlowView: View {
         case loadFailed
         /// 重新找零件会洗掉已有的成果。
         case confirmRedetect
+        /// 项目里有另一种模式的进度，在这个模式里识别零件会盖掉它。
+        case confirmReplaceOtherMode
         /// 重新判色会洗掉用户在核对页一格一格改过的色号。
         case confirmReclassify
         /// 判色时有零件的框里取不到图。出路是回零件清单改那几个框。
@@ -185,6 +209,7 @@ struct PartsSheetFlowView: View {
             case .finishFailed(_, let attempt): return "finish\(attempt)"
             case .loadFailed: return "load"
             case .confirmRedetect: return "redetect"
+            case .confirmReplaceOtherMode: return "replaceOtherMode"
             case .confirmReclassify: return "reclassify"
             case .classifyNote(let text): return "note:\(text)"
             case .legendNote(let text): return "legend:\(text)"
@@ -247,7 +272,7 @@ struct PartsSheetFlowView: View {
                     )
                 }
             }
-            .navigationTitle("多零件模式")
+            .navigationTitle(alignsSheet ? "分区对齐模式" : "多零件模式")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) { exitButton }
@@ -280,7 +305,7 @@ struct PartsSheetFlowView: View {
                             onUnfinish: { markUnfinished() },
                             onAssemble: {
                                 persist()
-                                path = [.list, .cellSize, .baseColor, .review, .board, .assembly]
+                                path = steps([.list, .cellSize, .baseColor, .review, .board, .assembly])
                             }
                         )
                         .environmentObject(inventoryManager)
@@ -300,18 +325,18 @@ struct PartsSheetFlowView: View {
                         .environmentObject(inventoryManager)
                     } else if work != nil {
                         switch step {
+                        case .sheetGrid:
+                            sheetGridStep()
                         case .list:
                             PartsListStepView(
                                 pages: pages,
                                 rois: rois,
                                 parts: tracked($parts),
-                                onContinue: {
-                                    persist()
-                                    cellSizePage = firstPageWithParts
-                                    path = [.list, .cellSize]
-                                },
+                                onContinue: { continueFromList() },
                                 projectId: project.id,
-                                onSourceLoaded: { Task { await reloadFromSource() } }
+                                onSourceLoaded: { Task { await reloadFromSource() } },
+                                gridsReady: alignsSheet && parts.allSatisfy { $0.isGridConfirmed || $0.hasCells },
+                                onAddMirrored: alignsSheet ? { editCopy(of: $0, .addMirrored) } : nil
                             )
                         case .cellSize:
                             // 单拎出去，不是为了好看：这几个参数一多，整个
@@ -329,7 +354,7 @@ struct PartsSheetFlowView: View {
                                 onPersist: { persist() },
                                 onFinish: {
                                     persist()
-                                    path = [.list, .cellSize, .baseColor, .review, .board]
+                                    path = steps([.list, .cellSize, .baseColor, .review, .board])
                                 },
                                 onRegridPart: { id in
                                     persist()
@@ -338,7 +363,7 @@ struct PartsSheetFlowView: View {
                                     if let part = parts.first(where: { $0.id == id }) {
                                         cellSizePage = part.pageIndex
                                     }
-                                    path = [.list, .cellSize]
+                                    path = steps([.list, .cellSize])
                                 },
                                 onGroupRecolored: { from, to in recolorPalette(from: from, to: to) }
                             )
@@ -420,6 +445,13 @@ struct PartsSheetFlowView: View {
                     primaryButton: .cancel(Text("取消")),
                     secondaryButton: .destructive(Text("重新查找")) { runDetection() }
                 )
+            case .confirmReplaceOtherMode:
+                return Alert(
+                    title: alignsSheet ? Text("覆盖多零件模式的进度？") : Text("覆盖分区对齐模式的进度？"),
+                    message: Text("每个项目只保留一种模式的零件数据。继续后，原有的零件、颜色及排布结果将被本次识别结果替换。"),
+                    primaryButton: .cancel(Text("取消")),
+                    secondaryButton: .destructive(Text("继续")) { runDetection() }
+                )
             // 判色是从头重算每一格，用户在核对页一格一格改过的色号会被整片盖掉 ——
             // 那是几天的活，而在这个改动之前，触发它只要在这一屏点一下。
             case .confirmReclassify:
@@ -433,7 +465,7 @@ struct PartsSheetFlowView: View {
                 return Alert(
                     title: Text("部分零件未识别"),
                     message: Text(text),
-                    primaryButton: .default(Text("返回零件清单")) { path = [.list] },
+                    primaryButton: .default(Text("返回零件清单")) { path = steps([.list]) },
                     secondaryButton: .cancel(Text("知道了"))
                 )
             case .legendNote(let text):
@@ -520,6 +552,18 @@ struct PartsSheetFlowView: View {
         case .missing:
             // 第一次进来，计划里的用量还是 AI 读的那份，趁没被换掉先留下来。
             self.legendUsage = project.beadUsage
+        case .loaded(let saved) where saved.isSheetAligned != alignsSheet && !saved.parts.isEmpty:
+            // 另一种模式做的。圈好的零件区、指认过的颜色、AI 读的用量两边是一回事，接着用；
+            // 零件和格子不能混着用。
+            self.replacesOtherMode = true
+            self.rois = Self.fitted(saved.pageROIs ?? [saved.roi], count: count, filler: Self.wholeROI)
+            // 补齐时不截断（理由见下），标定要跟零件区一样长
+            self.calibrations = Array(repeating: nil, count: self.rois.count)
+            self.emptyHex = saved.emptyHex
+            self.anyColorHex = saved.anyColorHex
+            self.anyColorCode = saved.anyColorCode
+            self.legendUsage = saved.legendUsage ?? project.beadUsage
+            self.syncedCellCounts = saved.syncedCellCounts
         case .loaded(let saved):
             // 只补齐，**不截断**。这台设备上的原图可能比存档里的张数少（原图不走 iCloud，
             // 换一台设备打开、或者点过「拼好了」），但那几张的零件区和格子标定还是有用的数据：
@@ -537,6 +581,10 @@ struct PartsSheetFlowView: View {
             self.emptyHex = saved.emptyHex
             self.anyColorHex = saved.anyColorHex
             self.detectedROIs = self.rois
+            for (page, blocks) in (saved.sheetZones ?? []).enumerated() where !blocks.isEmpty {
+                self.sheetBlocks[page] = blocks
+                self.appliedBlocks[page] = blocks
+            }
 
             // 剔掉指向已经不存在的零件的摆位。早先「重新找零件」只清标定不清板子，
             // 存量数据里可能留着一板子孤儿：板上画不出任何东西，又因为 boards 非空
@@ -587,13 +635,14 @@ struct PartsSheetFlowView: View {
             // 每次进来还要从核对颜色再点一下过去，纯属白点。已经开始组装的，同理回到组装。
             if !saved.parts.isEmpty, low != nil {
                 if !live.isEmpty, !self.assembled.isEmpty {
-                    self.path = [.list, .cellSize, .baseColor, .review, .board, .assembly]
+                    self.path = steps([.list, .cellSize, .baseColor, .review, .board, .assembly])
                 } else if !live.isEmpty {
-                    self.path = [.list, .cellSize, .baseColor, .review, .board]
+                    self.path = steps([.list, .cellSize, .baseColor, .review, .board])
                 } else {
                     self.path = saved.parts.contains(where: \.hasCells)
-                        ? [.list, .cellSize, .baseColor, .review]
-                        : [.list]
+                        ? steps([.list, .cellSize, .baseColor, .review])
+                        // 分区对齐模式里还没对过格子的，回到对齐那一屏
+                        : alignsSheet && !PartsListStepView.numberingInUse(saved.parts) ? [.sheetGrid] : steps([.list])
                 }
             }
         }
@@ -791,7 +840,8 @@ struct PartsSheetFlowView: View {
         // 重新识别一次，这时候把他直接推去零件清单，他手里还是低清图上找出来的零件，
         // 而唯一的出路是把框挪一个像素 —— 没人猜得到。
         if !parts.isEmpty, detectedROIs == rois, detectedGeneration == sourceGeneration {
-            path = [.list]
+            // 分区对齐模式里一个零件都还没对过格子的，接着去对齐，别让他错过那一屏
+            path = alignsSheet && !PartsListStepView.numberingInUse(parts) ? [.sheetGrid] : steps([.list])
             return
         }
         // 已经有零件了就先问一句，说清楚会丢什么。
@@ -800,6 +850,10 @@ struct PartsSheetFlowView: View {
         // 在五十几个零件的图纸上就是半小时的活，它一样不能被一次误碰洗掉。
         if !parts.isEmpty {
             prompt = .confirmRedetect
+            return
+        }
+        if replacesOtherMode {
+            prompt = .confirmReplaceOtherMode
             return
         }
         runDetection()
@@ -854,12 +908,16 @@ struct PartsSheetFlowView: View {
                 return
             }
             self.parts = detected
+            self.replacesOtherMode = false
             lastGridPartId = nil
             // 换了零件区就等于换了一张图纸，之前量的格子、判的色、摆好的板子全部作废。
             // 板子必须一起清：placement 指的是旧零件的 id，留着就是一板子孤儿 ——
             // 板上画不出东西，又因为 boards 非空进不了自动排版，那一屏成了死胡同。
             self.calibrations = Array(repeating: nil, count: currentROIs.count)
             self.cellSizePage = self.firstPageWithParts
+            self.sheetBlocks = [:]
+            self.appliedBlocks = [:]
+            self.sheetGridPage = self.firstPageWithParts
             self.boards = []
             self.boardSpacing = nil
             self.palette = []
@@ -868,7 +926,7 @@ struct PartsSheetFlowView: View {
             self.busy = nil
             self.dirty = true
             self.persist()
-            if self.path.isEmpty { self.path = [.list] }
+            if self.path.isEmpty { self.path = self.alignsSheet ? [.sheetGrid] : [.list] }
         }
     }
 
@@ -891,7 +949,7 @@ struct PartsSheetFlowView: View {
         // 每张有零件的图纸都得量过格子。哪张没量，就送回量格子并翻到那一张
         if let missing = pagesMissingCalibration.first {
             cellSizePage = missing
-            path = [.list, .cellSize]
+            path = steps([.list, .cellSize])
             return
         }
         if hasClassified {
@@ -924,6 +982,7 @@ struct PartsSheetFlowView: View {
         let colors = inventoryManager.beadColors
         let base = emptyHex
         let any = anyColorHex
+        let keepsLightBeads = alignsSheet
         busy = "正在看每格什么颜色…"
 
         Task.detached(priority: .userInitiated) {
@@ -937,6 +996,7 @@ struct PartsSheetFlowView: View {
                 availableColors: colors,
                 emptyHex: base,
                 anyColorHex: any,
+                keepsLightBeads: keepsLightBeads,
                 progress: { done, total in
                     Task { @MainActor in busy = "正在看每格什么颜色…（\(done)/\(total)）" }
                 }
@@ -974,8 +1034,91 @@ struct PartsSheetFlowView: View {
                     // 零件没看成会让整块零件空着，比色号写得对不对要紧。
                     self.prompt = .legendNote(note)
                 }
-                self.path = [.list, .cellSize, .baseColor, .review]
+                self.path = steps([.list, .cellSize, .baseColor, .review])
             }
+        }
+    }
+
+    /// 分区对齐。一次对一张图纸，最后一张对完去零件清单。
+    @ViewBuilder
+    private func sheetGridStep() -> some View {
+        let page = min(sheetGridPage, pageCount - 1)
+        VStack(spacing: 0) {
+            if pageCount > 1 {
+                PartsPagePicker(count: pageCount, selection: $sheetGridPage)
+            }
+            if let pageWork = pages[page] {
+                PartsSheetGridStepView(
+                    work: pageWork,
+                    roi: rois.indices.contains(page) ? rois[page] : roi,
+                    parts: parts.filter { $0.pageIndex == page },
+                    blocks: Binding(get: { sheetBlocks[page] ?? [] }, set: { sheetBlocks[page] = $0; dirty = true }),
+                    onContinue: {
+                        // 分区和网格没动过就只管还没对好的，别盖掉在「量格子」里单独调过的零件
+                        applySheetGrid(page: page, keepingConfirmed: appliedBlocks[page] == sheetBlocks[page])
+                        appliedBlocks[page] = sheetBlocks[page]
+                        persist()
+                        if let next = nextPageWithParts(after: page) {
+                            sheetGridPage = next
+                        } else {
+                            path = steps([.list])
+                        }
+                    }
+                )
+                .id(page)
+            } else {
+                unreadablePage
+            }
+        }
+    }
+
+    /// 多零件模式没有「分区对齐」那一屏；分区对齐模式里它总在零件清单前面，按返回能回去。
+    private func steps(_ after: [Step]) -> [Step] {
+        alignsSheet ? [.sheetGrid] + after : after
+    }
+
+    private func applySheetGrid(page: Int, keepingConfirmed: Bool) {
+        guard let blocks = sheetBlocks[page], calibrations.indices.contains(page),
+              let calibration = blocks.compactMap(\.calibration).first else { return }
+        var updated = parts
+        PartsSheetGrid.apply(blocks, to: &updated, page: page, keepingConfirmed: keepingConfirmed)
+        parts = updated
+        // 没对上的零件到「量格子」时，从这个格距开始对
+        if !keepingConfirmed || calibrations[page] == nil { calibrations[page] = calibration }
+        dirty = true
+    }
+
+    /// 从零件清单往下走。多零件模式去量格子。
+    ///
+    /// 分区对齐模式：清单里补的、合并的、改过框的零件先按那张网格套一次，
+    /// 全都有网格了就直接去底色，还有没对上的才去「量格子」。
+    private func continueFromList() {
+        guard alignsSheet else {
+            persist()
+            cellSizePage = firstPageWithParts
+            path = steps([.list, .cellSize])
+            return
+        }
+        for page in sheetBlocks.keys { applySheetGrid(page: page, keepingConfirmed: true) }
+        persist()
+        if let page = nextPageToAlign(from: 0) {
+            cellSizePage = page
+            path = steps([.list, .cellSize])
+        } else {
+            path = steps([.list, .cellSize, .baseColor])
+        }
+    }
+
+    /// 量格子这一张对完去哪一张。分区对齐模式里，已经全对上的那几张不用再翻。
+    private func nextCellSizePage(after page: Int) -> Int? {
+        alignsSheet ? nextPageToAlign(from: page + 1) : nextPageWithParts(after: page)
+    }
+
+    /// 从第几张起，还有零件没对过格子的那一张
+    private func nextPageToAlign(from start: Int) -> Int? {
+        guard start < pageCount else { return nil }
+        return (start..<pageCount).first { page in
+            pages[page] != nil && parts.contains { $0.pageIndex == page && !$0.isGridConfirmed && !$0.hasCells }
         }
     }
 
@@ -997,10 +1140,10 @@ struct PartsSheetFlowView: View {
                     onConfirmPart: { persist() },
                     onContinue: {
                         persist()
-                        if let next = nextPageWithParts(after: page) {
+                        if let next = nextCellSizePage(after: page) {
                             cellSizePage = next
                         } else {
-                            path = [.list, .cellSize, .baseColor]
+                            path = steps([.list, .cellSize, .baseColor])
                         }
                     },
                     onEditCopy: { editCopy(of: $0, $1) },
@@ -1016,13 +1159,14 @@ struct PartsSheetFlowView: View {
                     // 那样退出去再进来会剩一个通向空处的按钮。
                     onReturn: regridTarget == nil ? nil : {
                         persist()
-                        path = [.list, .cellSize, .baseColor, .review]
+                        path = steps([.list, .cellSize, .baseColor, .review])
                     },
                     // 多零件模式回核对页会自动补判空着的那一块，所以格线一挪就能放心
                     // 把旧颜色作废，见那个参数的注释。
                     clearsColorsWhenGridMoves: true,
                     orderOffset: parts.filter { $0.pageIndex < page }.count,
-                    hasNextPage: regridTarget == nil && nextPageWithParts(after: page) != nil,
+                    hasNextPage: regridTarget == nil && nextCellSizePage(after: page) != nil,
+                    skipsAligned: alignsSheet,
                     totalPartCount: pageCount > 1 ? jumpableParts.count : nil,
                     onJumpToOtherPage: pageCount > 1 ? { jumpToPart(number: $0) } : nil,
                     jumpPartId: jumpPartId
@@ -1053,7 +1197,7 @@ struct PartsSheetFlowView: View {
                     onContinue: { requestClassification() },
                     // 非 nil 就是「判过色了」。原样回去，一格都不重算。
                     onKeepExisting: hasClassified
-                        ? { path = [.list, .cellSize, .baseColor, .review] }
+                        ? { path = steps([.list, .cellSize, .baseColor, .review]) }
                         : nil
                 )
                 .id(page)
@@ -1238,6 +1382,7 @@ struct PartsSheetFlowView: View {
         let colors = inventoryManager.beadColors
         let base = emptyHex
         let any = anyColorHex
+        let keepsLightBeads = alignsSheet
         let judged = await Task.detached(priority: .userInitiated) { () -> [BeadPart] in
             // 没有调色板可沿用（从没判过色 / 老数据）：这几块单独走一遍完整判色。
             // 聚类只看这几块，色号可能跟别处对不齐 —— 但那是退化情形下的次优解，
@@ -1246,7 +1391,7 @@ struct PartsSheetFlowView: View {
                 return PartsCellClassifier.classify(
                     pages: source, parts: pending, roi: currentROI, calibrations: currentCalibrations,
                     colorSystem: colorSystem, legendCodes: legend, availableColors: colors,
-                    emptyHex: base, anyColorHex: any
+                    emptyHex: base, anyColorHex: any, keepsLightBeads: keepsLightBeads
                 ).parts
             }
             return pending.map { part in
@@ -1301,6 +1446,8 @@ struct PartsSheetFlowView: View {
     @discardableResult
     private func persist() -> Bool {
         guard dirty else { return true }
+        // 还没在这个模式里识别出零件，别动另一种模式的那份
+        guard !replacesOtherMode else { return true }
         // 进来的时候就没读出旧数据：那份字节还在库里，只是这次打不开。
         // 这时候写回去等于拿现在这份（多半是空的）把它永久盖掉。用户点过
         // 「重新做一遍」之后 overwriteBlocked 会被显式清掉。
@@ -1332,6 +1479,7 @@ struct PartsSheetFlowView: View {
         let liveAssembled = parts.map(\.id).filter(assembled.contains)
         sheet.assembledPartIds = liveAssembled.isEmpty ? nil : liveAssembled
         sheet.finishedAt = legacyFinishedAtToKeep
+        sheet.sheetZones = alignsSheet ? rois.indices.map { sheetBlocks[$0] ?? [] } : nil
         // 按存档里有几张判断，不按这台设备上有几个原图文件（见 `load`）
         if rois.count > 1 || calibrations.count > 1 {
             sheet.pageROIs = rois
