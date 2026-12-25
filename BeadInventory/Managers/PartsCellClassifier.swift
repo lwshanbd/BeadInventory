@@ -205,15 +205,24 @@ enum PartsCellClassifier {
             let bitmap = pages.work(for: updated).flatMap { cellBitmap(work: $0, part: updated) }
             let sampled = bitmap.flatMap { sampleCells(bitmap: $0, part: updated) }
             if sampled == nil { unreadableParts += 1 }
-            let labs = sampled
+            var labs = sampled
                 ?? [[LabColor?]](repeating: [LabColor?](repeating: nil, count: max(grid.cols, 0)),
                                  count: max(grid.rows, 0))
+            // 分区对齐模式切零件时已经知道哪几格是豆子：只认那几格，而且不给「空」这个选项。
+            // 浅蓝底上的米白豆子、框里别的零件的豆子，都靠这个分清。
+            if let mask = updated.maskCells {
+                for r in labs.indices {
+                    for c in labs[r].indices where mask[r][c] != BeadPart.maskBead { labs[r][c] = nil }
+                }
+                enclosed.append(mask.map { $0.map { $0 == BeadPart.maskBead } })
+            } else {
+                enclosed.append(enclosedLightCells(bitmap: bitmap, part: updated, labs: labs,
+                                                   backgroundLab: backgroundLab))
+            }
             cellLabs.append(labs)
-            enclosed.append(enclosedLightCells(bitmap: bitmap, part: updated, labs: labs,
-                                               backgroundLab: backgroundLab))
             updated.cells = Array(repeating: Array(repeating: .empty, count: grid.cols), count: grid.rows)
             // 每一格从头重算，用户删过哪几格也一并作废（见 `BeadPart.deletedCells`）
-            updated.deletedCells = nil
+            updated.deletedCells = updated.cellsOfOtherParts
             fittedParts.append(updated)
             progress?(index + 1, parts.count)
         }
@@ -684,16 +693,18 @@ enum PartsCellClassifier {
         var memo: [Int32: PartCellFill] = [:]
         var updated = part
         // 同 `classify`：格子整片重算，删过的标记跟着作废
-        updated.deletedCells = nil
+        updated.deletedCells = part.cellsOfOtherParts
+        let mask = part.maskCells
         updated.cells = modes.indices.map { r in
             modes[r].indices.map { c -> PartCellFill in
                 let index = modes[r][c]
+                if let mask, mask[r][c] != BeadPart.maskBead { return .empty }
                 // 没量到的格子当空。这里跟 `classify` 第四趟对齐：它对 `nil` 的那一格
                 // 也是直接判空，两边不一致的话，同一张图纸上补判过的那块会长得不一样。
                 guard index >= 0 else { return .empty }
                 let lab = QuantizedRGB.labTable[Int(index)]
                 // 调色板里一条豆子都没有时只能判空，跟原来一样
-                if walled[r][c], let bead = nearest(lab, allowEmpty: false) { return bead }
+                if walled[r][c] || mask != nil, let bead = nearest(lab, allowEmpty: false) { return bead }
                 if let hit = memo[index] { return hit }
                 let best = nearest(lab, allowEmpty: true) ?? .empty
                 memo[index] = best

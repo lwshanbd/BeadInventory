@@ -237,6 +237,44 @@ struct BeadPart: Identifiable, Codable, Equatable, Sendable {
     /// **Optional 是为了老数据**（理由同 `gridConfirmed`）。
     var deletedCells: Set<Int>?
 
+    /// 分区对齐模式切零件时认出来的：框里哪几格是这个零件的豆子。一行一个字符串，一格一个字符，
+    /// 见 `maskBead` / `maskBlank` / `maskOther`。零件挨得近时框会叠在一起，光有框说不清哪几格是它的。
+    ///
+    /// 改过框、重新量过格子之后就对不上了，所以别直接读它，读 `maskCells`。
+    /// nil = 多零件模式的零件。**Optional 是为了老数据**（理由同 `gridConfirmed`）。
+    var beadMask: [String]?
+
+    static let maskBead: Character = "1"
+    static let maskBlank: Character = "0"
+    /// 是豆子，但属于框里的另一个零件
+    static let maskOther: Character = "2"
+
+    /// 跟现在的格子对得上的 `beadMask`，`[行][列]`
+    var maskCells: [[Character]]? {
+        guard gridRect != nil, let beadMask, beadMask.count == rows,
+              beadMask.allSatisfy({ $0.count == cols }) else { return nil }
+        return beadMask.map(Array.init)
+    }
+
+    /// 框里属于别的零件的格子，记成「用户删掉的」：它们在图上有颜色，
+    /// 放进核对页的「空」里会被当成判错。
+    var cellsOfOtherParts: Set<Int>? {
+        guard let mask = maskCells else { return nil }
+        let found = mask.indices.flatMap { r in
+            mask[r].indices.filter { mask[r][$0] == Self.maskOther }.map { r * cols + $0 }
+        }
+        return found.isEmpty ? nil : Set(found)
+    }
+
+    /// 图纸上这一点是不是这个零件的豆子
+    func hasMaskedBead(at point: CGPoint) -> Bool {
+        guard let rect = gridRect, rect.contains(point), rows > 0, cols > 0, let beadMask,
+              beadMask.count == rows else { return false }
+        let r = min(rows - 1, Int((point.y - rect.minY) / rect.height * CGFloat(rows)))
+        let c = min(cols - 1, Int((point.x - rect.minX) / rect.width * CGFloat(cols)))
+        return Array(beadMask[r]).indices.contains(c) && Array(beadMask[r])[c] == Self.maskBead
+    }
+
     init(
         id: UUID = UUID(),
         customName: String? = nil,
@@ -444,6 +482,11 @@ struct BeadPartsSheet: Codable, Equatable, Sendable {
     /// 留着它只为读出老数据：概况拿它兜底，打开流程时搬到项目上（见 `PatternFinishLoader`）。
     /// 还没搬成功时流程存进度会原样带回去，「移回正在拼」时清掉。
     var finishedAt: Date?
+    /// 「分区对齐模式」里每张图纸分的区和各自的网格，下标 = 第几张。nil = 这份是多零件模式做的。
+    /// 两种模式共用这一列，靠它认出是谁的，见 `PartsSheetFlowView` 头注释。
+    /// Optional 是为了老数据（理由见 `boards`）。
+    var sheetZones: [[PartsGridBlock]]?
+    var isSheetAligned: Bool { sheetZones != nil }
     var lastUpdatedAt: Date
 
     init(

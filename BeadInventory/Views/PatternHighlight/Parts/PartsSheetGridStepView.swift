@@ -1,0 +1,609 @@
+//
+//  PartsSheetGridStepView.swift
+//  BeadInventory
+//
+//  分区对齐模式 · 对齐；屏序见 PartsSheetFlowView 头注释
+//
+//  用户在图上一个一个地圈区：A 区、B 区、C 区……每圈一个，量准它的网格，
+//  再把连在一起的豆子切成零件（见 `PartsSheetGrid`）。切出来的零件用色块标在图上。
+//
+//  手势跟「量格子」一样：单指推格线，双指放大和移动。
+//  缩到看不清一格的时候不画格线（画出来是一片糊），这时单指也不推格线，免得误碰。
+//
+
+import SwiftUI
+
+struct PartsSheetGridStepView: View {
+    let work: PartsWorkImage
+    let roi: CGRect
+    /// 第几张图纸
+    let page: Int
+    /// 上次切好的零件，和当时的分区。没动过的区直接用它们：
+    /// 用户给零件起的名字、改过的框、判好的颜色都在上面，重切就没了。
+    let keptParts: [BeadPart]
+    let keptBlocks: [PartsGridBlock]
+    @Binding var blocks: [PartsGridBlock]
+    /// 后面还有图纸没分区
+    let hasNextPage: Bool
+    let onContinue: ([BeadPart]) -> Void
+
+    @State private var selectedId: UUID?
+    @State private var measuring = false
+    /// 正在图上圈一块新区域
+    @State private var drawing = false
+    @State private var draftStart: CGPoint?
+    @State private var draftRect: CGRect?
+    /// 每个区切出来的零件。没有这一项 = 还没切
+    @State private var cutouts: [UUID: Cutout] = [:]
+    /// 「逐角检查」轮到第几个了
+    @State private var cornerIndex = 0
+
+    private struct Cutout: Equatable {
+        /// 切的时候这个区长什么样。跟现在的对不上就得重切
+        let block: PartsGridBlock
+        var parts: [BeadPart]
+        var singles = 0
+        /// 每个零件的豆子，一行里连着的合成一条（归一化）。画色块用
+        var runs: [[CGRect]] = []
+    }
+
+    /// 手指正推着格线时挪了多少（归一化），松手才写进 `blocks`
+    @State private var liveShift: CGSize = .zero
+    @State private var pushingGrid = false
+    @State private var canvasSize: CGSize = .zero
+    @State private var zoom: CGFloat = 1
+    @State private var lastZoom: CGFloat = 1
+    @State private var pan: CGSize = .zero
+    @State private var lastPan: CGSize = .zero
+    @State private var pinchAnchor: CGPoint?
+
+    /// 一格在屏幕上小于这么多点就不画格线
+    private static let minCellPoints: CGFloat = 7
+    private static let maxZoom: CGFloat = 24
+    private static let partColors: [Color] = [.blue, .orange, .green, .purple, .red, .teal, .yellow]
+
+    private var selected: PartsGridBlock? { blocks.first { $0.id == selectedId } ?? blocks.first }
+    private var selectedIndex: Int? { blocks.firstIndex { $0.id == selected?.id } }
+    private var ready: Bool {
+        !measuring && blocks.allSatisfy { $0.calibration == nil || cutouts[$0.id]?.block == $0 }
+    }
+    private var parts: [BeadPart] { blocks.flatMap { cutouts[$0.id]?.parts ?? [] } }
+    private var singles: Int { blocks.reduce(0) { $0 + (cutouts[$1.id]?.singles ?? 0) } }
+    private var sheet: CGSize { PartsSheetGrid.sheetPixels(of: work) }
+
+    private var transform: PartsCanvasTransform {
+        PartsCanvasTransform(
+            region: work.region,
+            display: PartsRegionStepView.aspectFitRect(imageSize: work.image.size, in: canvasSize),
+            size: canvasSize, zoom: zoom, pan: pan
+        )
+    }
+
+    private func cellPoints(_ calibration: PartsGridCalibration) -> CGFloat {
+        transform.screenRect(CGRect(x: 0, y: 0, width: calibration.cellWidth, height: calibration.cellHeight)).width
+    }
+
+    private var linesVisible: Bool {
+        guard let c = selected?.calibration else { return false }
+        return cellPoints(c) >= Self.minCellPoints
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            canvas
+            footer
+        }
+        .background(Theme.ColorToken.Surface.background)
+        .navigationTitle("分区对齐")
+        .navigationBarTitleDisplayMode(.inline)
+        .onAppear {
+            keepExisting()
+            if blocks.isEmpty { drawing = true }
+        }
+        .task(id: blocks) { await cutChanged() }
+    }
+
+    // MARK: - 画布
+
+    private var canvas: some View {
+        GeometryReader { geo in
+            let box = transform.screenRect(work.region)
+            ZStack(alignment: .topLeading) {
+                Image(uiImage: work.image)
+                    .resizable()
+                    .interpolation(box.width >= work.image.size.width ? .none : .high)
+                    .frame(width: max(box.width, 1), height: max(box.height, 1))
+                    .position(x: box.midX, y: box.midY)
+
+                overlay.allowsHitTesting(false)
+
+                CanvasTouchLayer(
+                    onOneFingerBegan: beginDrag,
+                    onOneFingerChanged: dragChanged,
+                    onOneFingerEnded: dragEnded,
+                    onOneFingerCancel: dragCancelled,
+                    onTwoFingerBegan: { pinchAnchor = unzoomed($0) },
+                    onTwoFingerChanged: pinchChanged,
+                    onTwoFingerEnded: {
+                        lastZoom = zoom
+                        lastPan = pan
+                        pinchAnchor = nil
+                    }
+                )
+
+                if measuring {
+                    ProgressView("正在测量…")
+                        .padding()
+                        .background(.regularMaterial)
+                        .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.sm, style: .continuous))
+                        .position(x: geo.size.width / 2, y: geo.size.height / 2)
+                }
+            }
+            .onAppear { canvasSize = geo.size }
+            .onChange(of: geo.size) { _, new in canvasSize = new }
+        }
+        .overlay(
+            Rectangle()
+                .stroke(Theme.ColorToken.Morandi.honey, lineWidth: drawing ? 3 : 0)
+                .allowsHitTesting(false)
+        )
+        .clipped()
+        .contentShape(Rectangle())
+    }
+
+    private var overlay: some View {
+        Canvas { context, size in
+            let t = transform
+            let screen = CGRect(origin: .zero, size: size)
+            for block in blocks {
+                let area = t.screenRect(block.rect)
+                if let c = block.calibration, cellPoints(c) >= Self.minCellPoints {
+                    let shift = block.id == selected?.id ? liveShift : .zero
+                    context.stroke(gridPath(c, shift: shift, in: area.intersection(screen), transform: t),
+                                   with: .color(.cyan.opacity(0.85)), lineWidth: 1)
+                }
+                context.stroke(Path(area),
+                               with: .color(block.calibration == nil ? Theme.ColorToken.Status.warning
+                                                                     : Theme.ColorToken.Morandi.mauve),
+                               lineWidth: block.id == selected?.id ? 3 : 1.5)
+            }
+            // 挨着的零件颜色不同，粘在一起还是分开了一眼能看出来。放大对格线时淡一点，别挡住缝
+            for block in blocks {
+                guard let cutout = cutouts[block.id], cutout.block == block else { continue }
+                for (index, runs) in cutout.runs.enumerated() {
+                    var path = Path()
+                    for run in runs { path.addRect(t.screenRect(run)) }
+                    context.fill(path, with: .color(Self.partColors[index % Self.partColors.count]
+                        .opacity(linesVisible ? 0.2 : 0.6)))
+                }
+            }
+            // 名字最后画，免得被零件框压住
+            do {
+                for (index, block) in blocks.enumerated() {
+                    let area = t.screenRect(block.rect)
+                    let badge = CGRect(x: area.minX - 4, y: area.minY - 12, width: 24, height: 24)
+                    context.fill(Path(ellipseIn: badge), with: .color(Theme.ColorToken.Fill.mauve))
+                    context.draw(Text(Self.zoneName(index)).font(.footnote.bold()).foregroundColor(Theme.ColorToken.Text.onAccent),
+                                 at: CGPoint(x: badge.midX, y: badge.midY))
+                }
+            }
+            if let draftRect {
+                context.fill(Path(draftRect), with: .color(Theme.ColorToken.Morandi.honey.opacity(0.2)))
+                context.stroke(Path(draftRect), with: .color(Theme.ColorToken.Morandi.honey), lineWidth: 2)
+            }
+        }
+    }
+
+    private func gridPath(_ c: PartsGridCalibration, shift: CGSize, in area: CGRect,
+                          transform t: PartsCanvasTransform) -> Path {
+        var path = Path()
+        guard !area.isNull, area.width > 0, area.height > 0 else { return path }
+        let origin = t.screen(CGPoint(x: c.originX + shift.width, y: c.originY + shift.height))
+        let cell = t.screenRect(CGRect(x: 0, y: 0, width: c.cellWidth, height: c.cellHeight)).size
+        var x = origin.x + ((area.minX - origin.x) / cell.width).rounded(.up) * cell.width
+        while x <= area.maxX {
+            path.move(to: CGPoint(x: x, y: area.minY))
+            path.addLine(to: CGPoint(x: x, y: area.maxY))
+            x += cell.width
+        }
+        var y = origin.y + ((area.minY - origin.y) / cell.height).rounded(.up) * cell.height
+        while y <= area.maxY {
+            path.move(to: CGPoint(x: area.minX, y: y))
+            path.addLine(to: CGPoint(x: area.maxX, y: y))
+            y += cell.height
+        }
+        return path
+    }
+
+    // MARK: - 手势
+
+    private func beginDrag(at point: CGPoint) {
+        if drawing {
+            draftStart = point
+        } else {
+            pushingGrid = linesVisible && !measuring
+        }
+    }
+
+    private func dragChanged(_ translation: CGSize) {
+        if let draftStart {
+            draftRect = CGRect(corner: draftStart, to: CGPoint(x: draftStart.x + translation.width,
+                                                               y: draftStart.y + translation.height))
+        } else if pushingGrid {
+            liveShift = transform.normalizedDelta(translation)
+        } else {
+            pan = clampPan(CGSize(width: lastPan.width + translation.width,
+                                  height: lastPan.height + translation.height), zoom: zoom)
+        }
+    }
+
+    private func dragEnded() {
+        if draftStart != nil {
+            let drawn = draftRect
+            dragCancelled()
+            if let drawn { addBlock(drawn) }
+        } else if pushingGrid {
+            let shift = liveShift
+            liveShift = .zero
+            pushingGrid = false
+            shiftGrid(by: shift)
+        } else {
+            lastPan = pan
+        }
+    }
+
+    private func dragCancelled() {
+        draftStart = nil
+        draftRect = nil
+        liveShift = .zero
+        pushingGrid = false
+        pan = lastPan
+    }
+
+    private func unzoomed(_ point: CGPoint) -> CGPoint {
+        let c = CGPoint(x: canvasSize.width / 2, y: canvasSize.height / 2)
+        return CGPoint(x: c.x + (point.x - pan.width - c.x) / zoom,
+                       y: c.y + (point.y - pan.height - c.y) / zoom)
+    }
+
+    private func pinchChanged(center: CGPoint, scale: CGFloat) {
+        guard let anchor = pinchAnchor else { return }
+        zoom = max(1, min(Self.maxZoom, lastZoom * scale))
+        let c = CGPoint(x: canvasSize.width / 2, y: canvasSize.height / 2)
+        pan = clampPan(CGSize(width: center.x - c.x - (anchor.x - c.x) * zoom,
+                              height: center.y - c.y - (anchor.y - c.y) * zoom), zoom: zoom)
+    }
+
+    private func clampPan(_ offset: CGSize, zoom: CGFloat) -> CGSize {
+        let limitX = max(0, (zoom - 1) * canvasSize.width / 2)
+        let limitY = max(0, (zoom - 1) * canvasSize.height / 2)
+        return CGSize(width: min(max(offset.width, -limitX), limitX),
+                      height: min(max(offset.height, -limitY), limitY))
+    }
+
+    /// 放大到图上某一块，让它摆在画布中间
+    private func focus(on rect: CGRect) {
+        let flat = PartsCanvasTransform(region: work.region, display: transform.display,
+                                        size: canvasSize, zoom: 1, pan: .zero).screenRect(rect)
+        guard flat.width > 0, flat.height > 0 else { return }
+        let z = max(1, min(Self.maxZoom, min(canvasSize.width / flat.width, canvasSize.height / flat.height) * 0.85))
+        withAnimation(.easeInOut(duration: 0.25)) {
+            zoom = z
+            pan = clampPan(CGSize(width: -(flat.midX - canvasSize.width / 2) * z,
+                                  height: -(flat.midY - canvasSize.height / 2) * z), zoom: z)
+        }
+        lastZoom = zoom
+        lastPan = pan
+    }
+
+    // MARK: - 底部
+
+    private var footer: some View {
+        VStack(spacing: Theme.Spacing.md) {
+            status
+            blockBar
+            // 圈区域时控件只是藏起来，不撤掉：底部一变矮，图就会往下跳一截，手指会圈偏
+            controls
+                .opacity(drawing ? 0 : 1)
+                .allowsHitTesting(!drawing)
+                .accessibilityHidden(drawing)
+                .overlay {
+                    if drawing {
+                        Text("在图上拖动，圈出 \(Self.zoneName(blocks.count)) 区")
+                            .font(.headline)
+                            .foregroundStyle(Theme.ColorToken.Text.primary)
+                    }
+                }
+
+            Button { onContinue(parts) } label: {
+                Label(hasNextPage ? "下一步：下一张图纸" : "下一步：零件清单", systemImage: "arrow.right")
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.large)
+            // 有几张图纸时，不是每一张上都有零件
+            .disabled(!ready || (drawing && !blocks.isEmpty) || (parts.isEmpty && !hasNextPage && page == 0))
+        }
+        .padding()
+        .background(.regularMaterial)
+    }
+
+    @ViewBuilder
+    private var status: some View {
+        HStack(spacing: Theme.Spacing.sm) {
+            if blocks.isEmpty {
+                Text("尚未划分区域").foregroundStyle(Theme.ColorToken.Text.secondary)
+            } else if measuring {
+                Text("正在测量…").foregroundStyle(Theme.ColorToken.Text.secondary)
+            } else if let failed = blocks.firstIndex(where: { $0.calibration == nil }) {
+                Label("未能测出 \(Self.zoneName(failed)) 区的网格，请删除后重新圈选", systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(Theme.ColorToken.Status.warning)
+            } else if !ready {
+                Text("正在识别零件…").foregroundStyle(Theme.ColorToken.Text.secondary)
+            } else {
+                Label("\(parts.count) 个零件", systemImage: "checkmark.circle.fill")
+                    .foregroundStyle(Theme.ColorToken.Status.success)
+            }
+            Spacer()
+            if ready, singles > 0 {
+                Text("已忽略 \(singles) 个单格").foregroundStyle(Theme.ColorToken.Text.secondary)
+            }
+        }
+        .font(.subheadline.weight(.medium))
+    }
+
+    private var blockBar: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: Theme.Spacing.sm) {
+                ForEach(Array(blocks.enumerated()), id: \.element.id) { index, block in
+                    chip("\(Self.zoneName(index)) 区", on: !drawing && block.id == selected?.id) {
+                        drawing = false
+                        selectedId = block.id
+                        focus(on: block.rect)
+                    }
+                }
+                if blocks.isEmpty {
+                    chip("整张为一个区", on: false) { add(roi) }
+                } else {
+                    chip(drawing ? "取消" : "添加区域", systemImage: drawing ? "xmark" : "plus", on: false) {
+                        drawing.toggle()
+                        if drawing { resetView() }
+                    }
+                    if !drawing {
+                        chip("删除区域", systemImage: "trash", on: false, action: removeSelected)
+                    }
+                }
+            }
+        }
+        .disabled(measuring)
+    }
+
+    /// A、B、C……跟图纸上的叫法一样
+    private static func zoneName(_ index: Int) -> String {
+        index < 26 ? String(UnicodeScalar(UInt8(65 + index))) : "\(index + 1)"
+    }
+
+    private func chip(_ title: LocalizedStringKey, systemImage: String? = nil, on: Bool,
+                      action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: Theme.Spacing.xs) {
+                if let systemImage { Image(systemName: systemImage) }
+                Text(title)
+            }
+            .font(.footnote.weight(.medium))
+            .foregroundColor(on ? Theme.ColorToken.Text.onAccent : Theme.ColorToken.Text.primary)
+            .padding(.horizontal, Theme.Spacing.md)
+            .frame(minHeight: 36)
+            .background(Capsule().fill(on ? Theme.ColorToken.Fill.mauve : Theme.ColorToken.Surface.elevated))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var controls: some View {
+        HStack(alignment: .center, spacing: Theme.Spacing.lg) {
+            VStack(spacing: 4) {
+                arrow("chevron.up", 0, -1)
+                HStack(spacing: 4) {
+                    arrow("chevron.left", -1, 0)
+                    Color.clear.frame(width: 44, height: 44)
+                    arrow("chevron.right", 1, 0)
+                }
+                arrow("chevron.down", 0, 1)
+            }
+            VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
+                HStack(spacing: Theme.Spacing.xs) {
+                    Text("一格").foregroundStyle(Theme.ColorToken.Text.secondary)
+                    Text(pitchText).monospacedDigit()
+                }
+                .font(.footnote)
+                HStack(spacing: Theme.Spacing.sm) {
+                    ForEach([-0.1, -0.01, 0.01, 0.1], id: \.self) { delta in
+                        Button { changePitch(by: delta) } label: {
+                            Text(verbatim: delta > 0 ? "+\(delta.formatted())" : "−\((-delta).formatted())")
+                                .font(.footnote.monospacedDigit().weight(.semibold))
+                                .frame(minWidth: 44, minHeight: 44)
+                                .background(Theme.ColorToken.Surface.elevated)
+                                .clipShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                HStack(spacing: Theme.Spacing.lg) {
+                    Button { Task { await measureSelected() } } label: {
+                        Label("自动对齐", systemImage: "wand.and.stars")
+                    }
+                    Button(action: checkNextCorner) {
+                        Label("逐角检查", systemImage: "viewfinder")
+                    }
+                }
+                .font(.footnote)
+                .frame(minHeight: 36)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .foregroundColor(Theme.ColorToken.Text.primary)
+        .disabled(measuring || selected?.calibration == nil)
+    }
+
+    private func arrow(_ icon: String, _ dx: Double, _ dy: Double) -> some View {
+        Button {
+            guard sheet.width > 0 else { return }
+            shiftGrid(by: CGSize(width: dx / sheet.width, height: dy / sheet.height))
+        } label: {
+            Image(systemName: icon)
+                .font(.subheadline.weight(.bold))
+                .frame(width: 44, height: 44)
+                .background(Theme.ColorToken.Surface.elevated)
+                .clipShape(Circle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var pitchText: String {
+        guard let c = selected?.calibration else { return "—" }
+        return String(format: String(localized: "%.2f 像素"), c.cellWidth * sheet.width)
+    }
+
+    // MARK: - 改网格
+
+    private func shiftGrid(by shift: CGSize) {
+        guard shift != .zero, let index = selectedIndex, var c = blocks[index].calibration else { return }
+        c.originX += shift.width
+        c.originY += shift.height
+        blocks[index].calibration = c
+    }
+
+    /// 以画布中间那条格线为准改大小：用户正盯着的地方不动，偏差往两头散。
+    private func changePitch(by delta: Double) {
+        guard let index = selectedIndex, var c = blocks[index].calibration, sheet.width > 0 else { return }
+        let next = c.cellWidth * sheet.width + delta
+        guard next >= 2 else { return }
+        let center = transform.normalized(CGPoint(x: canvasSize.width / 2, y: canvasSize.height / 2))
+        c.originX = c.snappedX(center.x)
+        c.originY = c.snappedY(center.y)
+        c.cellWidth = next / sheet.width
+        c.cellHeight = next / sheet.height
+        blocks[index].calibration = c
+    }
+
+    /// 依次放大到这一块的四个角。格距差一点点时中间看不出来，角上偏得最多。
+    private func checkNextCorner() {
+        guard let block = selected, let c = block.calibration else { return }
+        let members = parts.filter(block.contains)
+        guard !members.isEmpty else { return }
+        let corners = [CGPoint(x: block.rect.minX, y: block.rect.minY), CGPoint(x: block.rect.maxX, y: block.rect.minY),
+                       CGPoint(x: block.rect.maxX, y: block.rect.maxY), CGPoint(x: block.rect.minX, y: block.rect.maxY)]
+        let corner = corners[cornerIndex % 4]
+        cornerIndex += 1
+        func distance(_ part: BeadPart) -> CGFloat {
+            hypot((part.bounds.midX - corner.x) * sheet.width, (part.bounds.midY - corner.y) * sheet.height)
+        }
+        guard let nearest = members.min(by: { distance($0) < distance($1) }) else { return }
+        // 零件很大时只看靠角的那一截，保证一格在屏幕上够大
+        let side = CGSize(width: c.cellWidth * 14, height: c.cellHeight * 14)
+        let b = nearest.bounds
+        focus(on: CGRect(x: b.midX - side.width / 2, y: b.midY - side.height / 2,
+                         width: side.width, height: side.height))
+    }
+
+    private func resetView() {
+        zoom = 1; lastZoom = 1
+        pan = .zero; lastPan = .zero
+    }
+
+    // MARK: - 分区
+
+    private func addBlock(_ screenRect: CGRect) {
+        let a = transform.normalized(screenRect.origin)
+        let b = transform.normalized(CGPoint(x: screenRect.maxX, y: screenRect.maxY))
+        let rect = CGRect(corner: a, to: b).intersection(roi)
+        // 手抖点出来的小框不算，留在圈选状态让他接着圈
+        guard !rect.isNull, screenRect.width >= 20, screenRect.height >= 20 else { return }
+        add(rect)
+    }
+
+    private func add(_ rect: CGRect) {
+        let block = PartsGridBlock(rect: rect)
+        blocks.append(block)
+        selectedId = block.id
+        drawing = false
+        Task { await measure(block.id) }
+    }
+
+    private func removeSelected() {
+        guard let id = selected?.id else { return }
+        blocks.removeAll { $0.id == id }
+        cutouts[id] = nil
+        selectedId = blocks.first?.id
+        resetView()
+        if blocks.isEmpty { drawing = true }
+    }
+
+    // MARK: - 测量
+
+    private func measureSelected() async {
+        if let id = selected?.id { await measure(id) }
+    }
+
+    private func measure(_ id: UUID) async {
+        guard let block = blocks.first(where: { $0.id == id }) else { return }
+        let source = work
+        measuring = true
+        let fitted = await Task.detached(priority: .userInitiated) {
+            PartsSheetGrid.fit(work: source, rect: block.rect)
+        }.value
+        measuring = false
+        // 没量出来就别动现有的
+        guard let fitted, let index = blocks.firstIndex(where: { $0.id == id }) else { return }
+        blocks[index].calibration = fitted
+    }
+
+    // MARK: - 切零件
+
+    /// 上次切好、这次没动过的区，零件原样拿来用
+    private func keepExisting() {
+        for block in keptBlocks where blocks.contains(block) && cutouts[block.id] == nil {
+            let members = keptParts.filter { part in keptBlocks.first { $0.contains(part) }?.id == block.id }
+            guard !members.isEmpty else { continue }
+            cutouts[block.id] = Cutout(block: block, parts: members, runs: members.map(Self.runs))
+        }
+    }
+
+    /// 区变了就重切那一个。推格线、点加减号会连着变好几次，停下来再切。
+    private func cutChanged() async {
+        try? await Task.sleep(for: .milliseconds(300))
+        for block in blocks where block.calibration != nil && cutouts[block.id]?.block != block {
+            guard !Task.isCancelled else { return }
+            let source = work, limit = roi, index = page
+            let found = await Task.detached(priority: .userInitiated) {
+                PartsSheetGrid.extract(work: source, block: block, within: limit, page: index)
+            }.value
+            guard !Task.isCancelled else { return }
+            // 两个区圈得叠在一起时，零件归先圈的那个
+            let earlier = blocks.prefix { $0.id != block.id }.flatMap { cutouts[$0.id]?.parts ?? [] }
+            let fresh = found.parts.filter { part in !earlier.contains { Self.overlaps($0, part) } }
+            cutouts[block.id] = Cutout(block: block, parts: fresh, singles: found.singles, runs: fresh.map(Self.runs))
+        }
+    }
+
+    /// 两个零件的豆子叠在一起（不是框叠在一起：圆环里套着小零件是正常的）
+    private static func overlaps(_ a: BeadPart, _ b: BeadPart) -> Bool {
+        guard a.bounds.intersects(b.bounds) else { return false }
+        return runs(b).contains { a.hasMaskedBead(at: CGPoint(x: $0.midX, y: $0.midY)) }
+    }
+
+    private static func runs(_ part: BeadPart) -> [CGRect] {
+        guard let mask = part.maskCells else { return [part.bounds] }
+        var result: [CGRect] = []
+        for r in mask.indices {
+            var c = 0
+            while c < mask[r].count {
+                guard mask[r][c] == BeadPart.maskBead else { c += 1; continue }
+                let start = c
+                while c < mask[r].count, mask[r][c] == BeadPart.maskBead { c += 1 }
+                result.append(part.cellRect(row: r, col: start).union(part.cellRect(row: r, col: c - 1)))
+            }
+        }
+        return result
+    }
+}

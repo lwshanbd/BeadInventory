@@ -125,7 +125,10 @@ SwiftData  HistoryManager  AIServiceManager
 - 记录 `StatisticsView`：扣减过的项目（「项目」）和用量统计（「用量」），右上角是成品日历
 - 更多 `MoreView`：设置、历史、色号工具等入口
 
-**拼图模式**（`Views/PatternHighlight/`）：单图纸、多零件两种流程。
+**拼图模式**（`Views/PatternHighlight/`）：单图纸、多零件、分区对齐三种模式。
+- 分区对齐：图纸分成一个或几个区，同一个区的零件画在同一张网格上，每个区只对一次格子。区由用户圈（画手怎么分区猜不准，不要改成自动），
+  对准之后按连通区切零件（`PartsSheetGrid`），不走 `PartsDetector`。跟多零件共用 `PartsSheetFlowView`（`alignsSheet`）和存档那一列，
+  用 `BeadPartsSheet.isSheetAligned` 区分。改它的时候不要动多零件模式的步骤。
 - 入口有四个：工作台拼图页、识别结果「开始拼」、计划详情、记录详情。
   全部走 `PatternModeLauncher.swift` 里的 `.patternModeLauncher(_:)`，不要在页面里另挂一套 `fullScreenCover`。
 - **扣减和拼图是两件独立的事**：计划 / 记录只按扣没扣来分；拼图进度单独算，两边的项目都能进拼图模式。

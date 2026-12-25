@@ -34,6 +34,11 @@ struct PartsListStepView: View {
     let projectId: UUID
     /// 用户在这一屏补了张原图。调用方据此重新裁一次工作图。
     let onSourceLoaded: () -> Void
+    /// 每个零件的格子都定好了（分区对齐模式），下一步不用再量格子
+    var gridsReady = false
+    /// 镜像复制，交给容器做（板上的摆放要一起改）。只有分区对齐模式给：那边不一定经过「量格子」，
+    /// 插件和镜像复制得在清单里标。nil = 不显示这两个按钮。
+    var onAddMirrored: ((UUID) -> Void)?
 
     @State private var selection: Set<UUID> = []
     /// 上面那块图现在摆的是第几张图纸。一次只摆一张，不拼成长条。
@@ -543,6 +548,8 @@ struct PartsListStepView: View {
                 }
                 .font(.footnote)
                 .lineLimit(1)
+
+                if let onAddMirrored { partMarks(onAddMirrored) }
             }
 
             // **这个按钮任何时候都在。** 以前它藏在「没选中任何零件」那一支里：
@@ -572,7 +579,8 @@ struct PartsListStepView: View {
             }
 
             Button(action: onContinue) {
-                Label("下一步：量格子", systemImage: "grid")
+                Label(gridsReady ? "下一步：底色和任意色" : "下一步：量格子",
+                      systemImage: gridsReady ? "eyedropper" : "grid")
                     .frame(maxWidth: .infinity)
             }
             .buttonStyle(.borderedProminent)
@@ -580,6 +588,44 @@ struct PartsListStepView: View {
         }
         .padding()
         .background(.regularMaterial)
+    }
+
+    private func partMarks(_ onAddMirrored: @escaping (UUID) -> Void) -> some View {
+        let chosen = parts.filter { selection.contains($0.id) }
+        let allConnectors = chosen.allSatisfy(\.isConnectorPart)
+        let single = chosen.count == 1 ? chosen.first : nil
+        let copies = single?.copyCount ?? 1
+        return HStack(spacing: Theme.Spacing.sm) {
+            Button {
+                var updated = parts
+                for index in updated.indices where selection.contains(updated[index].id) {
+                    updated[index].isConnector = allConnectors ? nil : true
+                }
+                parts = updated
+            } label: {
+                Label("插件", systemImage: allConnectors ? "checkmark" : "puzzlepiece.extension")
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.bordered)
+            .tint(allConnectors ? Theme.ColorToken.Morandi.mauve : nil)
+
+            Button {
+                if let single { onAddMirrored(single.id) }
+            } label: {
+                Group {
+                    if copies > 1 {
+                        Label("共 \(copies) 份", systemImage: "checkmark")
+                    } else {
+                        Label("镜像复制", systemImage: "plus.square.on.square")
+                    }
+                }
+                .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.bordered)
+            .disabled(single == nil || copies > 1)
+        }
+        .font(.footnote)
+        .lineLimit(1)
     }
 
     private func byteText(_ bytes: Int) -> String {
@@ -800,13 +846,15 @@ struct PartsListStepView: View {
     private var overlappingPartIDs: Set<UUID> {
         let override = shownOverride
         let shown = parts.map { part in
-            (id: part.id, page: part.pageIndex, rect: override?.bounds(for: part) ?? part.bounds)
+            (id: part.id, page: part.pageIndex, rect: override?.bounds(for: part) ?? part.bounds,
+             // 按连通区切出来的零件知道哪几格是自己的，框套着框不会重复算豆子
+             cut: part.maskCells != nil)
         }
         var result: Set<UUID> = []
         for samePage in Dictionary(grouping: shown, by: \.page).values {
             for i in samePage.indices {
                 for j in (i + 1)..<samePage.endIndex
-                where PartsBoxOverlap.overlapsTooMuch(samePage[i].rect, samePage[j].rect) {
+                where !(samePage[i].cut && samePage[j].cut) && PartsBoxOverlap.overlapsTooMuch(samePage[i].rect, samePage[j].rect) {
                     result.insert(samePage[i].id)
                     result.insert(samePage[j].id)
                 }
