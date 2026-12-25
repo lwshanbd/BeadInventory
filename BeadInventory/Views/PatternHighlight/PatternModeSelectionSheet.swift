@@ -70,7 +70,7 @@ struct PatternModeSelectionSheet: View {
                         icon: "squareshape.split.3x3",
                         tint: Theme.ColorToken.Morandi.sage,
                         title: "分区对齐模式",
-                        subtitle: "零件按区画在同一张网格上，每个区只需对齐一次",
+                        subtitle: "同一区域的零件共用一张网格，每个区域只需对齐一次",
                         showsChevron: true
                     ) {
                         onSelectAligned()

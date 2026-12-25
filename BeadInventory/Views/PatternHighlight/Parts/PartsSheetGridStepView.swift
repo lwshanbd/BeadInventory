@@ -4,8 +4,8 @@
 //
 //  分区对齐模式 · 对齐；屏序见 PartsSheetFlowView 头注释
 //
-//  一个区只对一次格子，里面的零件一起定好。进来先自动分区，分得不对可以删掉、自己在图上圈。
-//  零件框的颜色就是核对结果：绿的落在网格上，橙的没对上，之后到「量格子」单独对。
+//  用户在图上一个一个地圈区：A 区、B 区、C 区……每圈一个，量准它的网格，
+//  再把连在一起的豆子切成零件（见 `PartsSheetGrid`）。切出来的零件用色块标在图上。
 //
 //  手势跟「量格子」一样：单指推格线，双指放大和移动。
 //  缩到看不清一格的时候不画格线（画出来是一片糊），这时单指也不推格线，免得误碰。
@@ -16,11 +16,16 @@ import SwiftUI
 struct PartsSheetGridStepView: View {
     let work: PartsWorkImage
     let roi: CGRect
-    /// 只有这一张图纸上的
-    let parts: [BeadPart]
-    /// 空的 = 还没量过，进来先自动分区
+    /// 第几张图纸
+    let page: Int
+    /// 上次切好的零件，和当时的分区。没动过的区直接用它们：
+    /// 用户给零件起的名字、改过的框、判好的颜色都在上面，重切就没了。
+    let keptParts: [BeadPart]
+    let keptBlocks: [PartsGridBlock]
     @Binding var blocks: [PartsGridBlock]
-    let onContinue: () -> Void
+    /// 后面还有图纸没分区
+    let hasNextPage: Bool
+    let onContinue: ([BeadPart]) -> Void
 
     @State private var selectedId: UUID?
     @State private var measuring = false
@@ -28,11 +33,19 @@ struct PartsSheetGridStepView: View {
     @State private var drawing = false
     @State private var draftStart: CGPoint?
     @State private var draftRect: CGRect?
-    /// 每一块里对得上的零件。拖格线时整片一起动，结论不变，所以只在网格或分区变了之后算。
-    @State private var aligned: Set<UUID> = []
-    /// 「逐角检查」「查看未对齐」轮到第几个了
+    /// 每个区切出来的零件。没有这一项 = 还没切
+    @State private var cutouts: [UUID: Cutout] = [:]
+    /// 「逐角检查」轮到第几个了
     @State private var cornerIndex = 0
-    @State private var strayIndex = 0
+
+    private struct Cutout: Equatable {
+        /// 切的时候这个区长什么样。跟现在的对不上就得重切
+        let block: PartsGridBlock
+        var parts: [BeadPart]
+        var singles = 0
+        /// 每个零件的豆子，一行里连着的合成一条（归一化）。画色块用
+        var runs: [[CGRect]] = []
+    }
 
     /// 手指正推着格线时挪了多少（归一化），松手才写进 `blocks`
     @State private var liveShift: CGSize = .zero
@@ -47,10 +60,15 @@ struct PartsSheetGridStepView: View {
     /// 一格在屏幕上小于这么多点就不画格线
     private static let minCellPoints: CGFloat = 7
     private static let maxZoom: CGFloat = 24
+    private static let partColors: [Color] = [.blue, .orange, .green, .purple, .red, .teal, .yellow]
 
     private var selected: PartsGridBlock? { blocks.first { $0.id == selectedId } ?? blocks.first }
     private var selectedIndex: Int? { blocks.firstIndex { $0.id == selected?.id } }
-    private var strays: [BeadPart] { parts.filter { !aligned.contains($0.id) } }
+    private var ready: Bool {
+        !measuring && blocks.allSatisfy { $0.calibration == nil || cutouts[$0.id]?.block == $0 }
+    }
+    private var parts: [BeadPart] { blocks.flatMap { cutouts[$0.id]?.parts ?? [] } }
+    private var singles: Int { blocks.reduce(0) { $0 + (cutouts[$1.id]?.singles ?? 0) } }
     private var sheet: CGSize { PartsSheetGrid.sheetPixels(of: work) }
 
     private var transform: PartsCanvasTransform {
@@ -78,9 +96,11 @@ struct PartsSheetGridStepView: View {
         .background(Theme.ColorToken.Surface.background)
         .navigationTitle("分区对齐")
         .navigationBarTitleDisplayMode(.inline)
-        .task { await measureIfNeeded() }
-        .onChange(of: blocks) { _, _ in recheck() }
-        .onChange(of: parts) { _, _ in recheck() }
+        .onAppear {
+            keepExisting()
+            if blocks.isEmpty { drawing = true }
+        }
+        .task(id: blocks) { await cutChanged() }
     }
 
     // MARK: - 画布
@@ -142,23 +162,23 @@ struct PartsSheetGridStepView: View {
                     context.stroke(gridPath(c, shift: shift, in: area.intersection(screen), transform: t),
                                    with: .color(.cyan.opacity(0.85)), lineWidth: 1)
                 }
-                // 只有一整片时不画边界：它就是上一步圈的零件区，多一个框只会让人以为要去调它
-                if !isWhole {
-                    context.stroke(Path(area),
-                                   with: .color(Theme.ColorToken.Morandi.mauve),
-                                   lineWidth: block.id == selected?.id ? 3 : 1.5)
+                context.stroke(Path(area),
+                               with: .color(block.calibration == nil ? Theme.ColorToken.Status.warning
+                                                                     : Theme.ColorToken.Morandi.mauve),
+                               lineWidth: block.id == selected?.id ? 3 : 1.5)
+            }
+            // 挨着的零件颜色不同，粘在一起还是分开了一眼能看出来。放大对格线时淡一点，别挡住缝
+            for block in blocks {
+                guard let cutout = cutouts[block.id], cutout.block == block else { continue }
+                for (index, runs) in cutout.runs.enumerated() {
+                    var path = Path()
+                    for run in runs { path.addRect(t.screenRect(run)) }
+                    context.fill(path, with: .color(Self.partColors[index % Self.partColors.count]
+                        .opacity(linesVisible ? 0.2 : 0.6)))
                 }
             }
-            for part in parts {
-                let r = t.screenRect(part.bounds).insetBy(dx: -1.5, dy: -1.5)
-                guard r.intersects(screen), !measuring else { continue }
-                let ok = aligned.contains(part.id)
-                context.stroke(Path(r),
-                               with: .color(ok ? Theme.ColorToken.Status.success : Theme.ColorToken.Status.warning),
-                               lineWidth: ok ? 1.5 : 3)
-            }
             // 名字最后画，免得被零件框压住
-            if !isWhole {
+            do {
                 for (index, block) in blocks.enumerated() {
                     let area = t.screenRect(block.rect)
                     let badge = CGRect(x: area.minX - 4, y: area.minY - 12, width: 24, height: 24)
@@ -289,19 +309,20 @@ struct PartsSheetGridStepView: View {
                 .accessibilityHidden(drawing)
                 .overlay {
                     if drawing {
-                        Text("在图上拖动，圈出一块区域")
-                            .font(.subheadline)
-                            .foregroundStyle(Theme.ColorToken.Text.secondary)
+                        Text("在图上拖动，圈出 \(Self.zoneName(blocks.count)) 区")
+                            .font(.headline)
+                            .foregroundStyle(Theme.ColorToken.Text.primary)
                     }
                 }
 
-            Button(action: onContinue) {
-                Label("下一步：零件清单", systemImage: "arrow.right")
+            Button { onContinue(parts) } label: {
+                Label(hasNextPage ? "下一步：下一张图纸" : "下一步：零件清单", systemImage: "arrow.right")
                     .frame(maxWidth: .infinity)
             }
             .buttonStyle(.borderedProminent)
             .controlSize(.large)
-            .disabled(measuring || drawing || aligned.isEmpty)
+            // 有几张图纸时，不是每一张上都有零件
+            .disabled(!ready || (drawing && !blocks.isEmpty) || (parts.isEmpty && !hasNextPage && page == 0))
         }
         .padding()
         .background(.regularMaterial)
@@ -310,22 +331,22 @@ struct PartsSheetGridStepView: View {
     @ViewBuilder
     private var status: some View {
         HStack(spacing: Theme.Spacing.sm) {
-            if measuring {
+            if blocks.isEmpty {
+                Text("尚未划分区域").foregroundStyle(Theme.ColorToken.Text.secondary)
+            } else if measuring {
                 Text("正在测量…").foregroundStyle(Theme.ColorToken.Text.secondary)
-            } else if aligned.isEmpty {
-                Label("未能测出网格，请添加区域或改用多零件模式", systemImage: "exclamationmark.triangle")
+            } else if let failed = blocks.firstIndex(where: { $0.calibration == nil }) {
+                Label("未能测出 \(Self.zoneName(failed)) 区的网格，请删除后重新圈选", systemImage: "exclamationmark.triangle")
                     .foregroundStyle(Theme.ColorToken.Status.warning)
+            } else if !ready {
+                Text("正在识别零件…").foregroundStyle(Theme.ColorToken.Text.secondary)
             } else {
-                Label("\(aligned.count) / \(parts.count) 个零件已对齐", systemImage: "checkmark.circle.fill")
-                    .foregroundStyle(strays.isEmpty ? Theme.ColorToken.Status.success : Theme.ColorToken.Text.primary)
+                Label("\(parts.count) 个零件", systemImage: "checkmark.circle.fill")
+                    .foregroundStyle(Theme.ColorToken.Status.success)
             }
             Spacer()
-            if !measuring, !strays.isEmpty, !aligned.isEmpty {
-                Button("查看未对齐") {
-                    let part = strays[strayIndex % strays.count]
-                    strayIndex += 1
-                    focus(on: part.bounds)
-                }
+            if ready, singles > 0 {
+                Text("已忽略 \(singles) 个单格").foregroundStyle(Theme.ColorToken.Text.secondary)
             }
         }
         .font(.subheadline.weight(.medium))
@@ -334,22 +355,23 @@ struct PartsSheetGridStepView: View {
     private var blockBar: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: Theme.Spacing.sm) {
-                if isWhole {
-                    chip("全部零件", on: true) {}
-                } else {
-                    ForEach(Array(blocks.enumerated()), id: \.element.id) { index, block in
-                        chip("\(Self.zoneName(index)) 区", on: block.id == selected?.id) {
-                            selectedId = block.id
-                            focus(on: block.rect)
-                        }
+                ForEach(Array(blocks.enumerated()), id: \.element.id) { index, block in
+                    chip("\(Self.zoneName(index)) 区", on: !drawing && block.id == selected?.id) {
+                        drawing = false
+                        selectedId = block.id
+                        focus(on: block.rect)
                     }
                 }
-                chip(drawing ? "取消" : "添加区域", systemImage: drawing ? "xmark" : "plus", on: false) {
-                    drawing.toggle()
-                    if drawing { resetView() }
-                }
-                if !isWhole, !drawing {
-                    chip("删除区域", systemImage: "trash", on: false, action: removeSelected)
+                if blocks.isEmpty {
+                    chip("整张为一个区", on: false) { add(roi) }
+                } else {
+                    chip(drawing ? "取消" : "添加区域", systemImage: drawing ? "xmark" : "plus", on: false) {
+                        drawing.toggle()
+                        if drawing { resetView() }
+                    }
+                    if !drawing {
+                        chip("删除区域", systemImage: "trash", on: false, action: removeSelected)
+                    }
                 }
             }
         }
@@ -360,8 +382,6 @@ struct PartsSheetGridStepView: View {
     private static func zoneName(_ index: Int) -> String {
         index < 26 ? String(UnicodeScalar(UInt8(65 + index))) : "\(index + 1)"
     }
-
-    private var isWhole: Bool { blocks.count <= 1 && (blocks.first?.rect ?? roi) == roi }
 
     private func chip(_ title: LocalizedStringKey, systemImage: String? = nil, on: Bool,
                       action: @escaping () -> Void) -> some View {
@@ -469,7 +489,7 @@ struct PartsSheetGridStepView: View {
     /// 依次放大到这一块的四个角。格距差一点点时中间看不出来，角上偏得最多。
     private func checkNextCorner() {
         guard let block = selected, let c = block.calibration else { return }
-        let members = parts.filter { block.contains($0) && aligned.contains($0.id) }
+        let members = parts.filter(block.contains)
         guard !members.isEmpty else { return }
         let corners = [CGPoint(x: block.rect.minX, y: block.rect.minY), CGPoint(x: block.rect.maxX, y: block.rect.minY),
                        CGPoint(x: block.rect.maxX, y: block.rect.maxY), CGPoint(x: block.rect.minX, y: block.rect.maxY)]
@@ -497,12 +517,14 @@ struct PartsSheetGridStepView: View {
         let a = transform.normalized(screenRect.origin)
         let b = transform.normalized(CGPoint(x: screenRect.maxX, y: screenRect.maxY))
         let rect = CGRect(corner: a, to: b).intersection(roi)
-        // 圈到的地方没有零件就留在圈选状态，让他接着圈
-        guard !rect.isNull, screenRect.width >= 10, screenRect.height >= 10,
-              parts.contains(where: { PartsGridBlock(rect: rect).contains($0) }) else { return }
+        // 手抖点出来的小框不算，留在圈选状态让他接着圈
+        guard !rect.isNull, screenRect.width >= 20, screenRect.height >= 20 else { return }
+        add(rect)
+    }
+
+    private func add(_ rect: CGRect) {
         let block = PartsGridBlock(rect: rect)
-        // 圈第一块时换掉「全部零件」那一片：用户开始分区，就是说整张图不是一张网格
-        blocks = (isWhole ? [] : blocks) + [block]
+        blocks.append(block)
         selectedId = block.id
         drawing = false
         Task { await measure(block.id) }
@@ -511,24 +533,13 @@ struct PartsSheetGridStepView: View {
     private func removeSelected() {
         guard let id = selected?.id else { return }
         blocks.removeAll { $0.id == id }
+        cutouts[id] = nil
         selectedId = blocks.first?.id
-        if blocks.isEmpty { Task { await measureIfNeeded() } }
+        resetView()
+        if blocks.isEmpty { drawing = true }
     }
 
     // MARK: - 测量
-
-    private func measureIfNeeded() async {
-        if blocks.isEmpty {
-            let source = work, all = parts, area = roi
-            measuring = true
-            blocks = await Task.detached(priority: .userInitiated) {
-                PartsSheetGrid.split(work: source, parts: all, roi: area)
-            }.value
-            measuring = false
-        } else {
-            recheck()
-        }
-    }
 
     private func measureSelected() async {
         if let id = selected?.id { await measure(id) }
@@ -536,13 +547,10 @@ struct PartsSheetGridStepView: View {
 
     private func measure(_ id: UUID) async {
         guard let block = blocks.first(where: { $0.id == id }) else { return }
-        // 圈的时候难免蹭到旁边的区，那边已经对好的零件不算进来，免得把这个区带偏
-        let elsewhere = PartsSheetGrid.assignments(blocks.filter { $0.id != id }, parts: parts)
-        let members = parts.filter { block.contains($0) && elsewhere[$0.id] == nil }
         let source = work
         measuring = true
         let fitted = await Task.detached(priority: .userInitiated) {
-            PartsSheetGrid.fit(work: source, parts: members)
+            PartsSheetGrid.fit(work: source, rect: block.rect)
         }.value
         measuring = false
         // 没量出来就别动现有的
@@ -550,15 +558,52 @@ struct PartsSheetGridStepView: View {
         blocks[index].calibration = fitted
     }
 
-    private func recheck() {
-        var preview = parts.map { part -> BeadPart in
-            var p = part
-            // 只借 `apply` 算「谁对得上」，判过色的也照样给个结论
-            p.cells = []
-            return p
+    // MARK: - 切零件
+
+    /// 上次切好、这次没动过的区，零件原样拿来用
+    private func keepExisting() {
+        for block in keptBlocks where blocks.contains(block) && cutouts[block.id] == nil {
+            let members = keptParts.filter { part in keptBlocks.first { $0.contains(part) }?.id == block.id }
+            guard !members.isEmpty else { continue }
+            cutouts[block.id] = Cutout(block: block, parts: members, runs: members.map(Self.runs))
         }
-        PartsSheetGrid.apply(blocks, to: &preview, page: preview.first?.pageIndex ?? 0, keepingConfirmed: false)
-        aligned = Set(preview.filter(\.isGridConfirmed).map(\.id))
-        strayIndex = 0
+    }
+
+    /// 区变了就重切那一个。推格线、点加减号会连着变好几次，停下来再切。
+    private func cutChanged() async {
+        try? await Task.sleep(for: .milliseconds(300))
+        for block in blocks where block.calibration != nil && cutouts[block.id]?.block != block {
+            guard !Task.isCancelled else { return }
+            let source = work, limit = roi, index = page
+            let found = await Task.detached(priority: .userInitiated) {
+                PartsSheetGrid.extract(work: source, block: block, within: limit, page: index)
+            }.value
+            guard !Task.isCancelled else { return }
+            // 两个区圈得叠在一起时，零件归先圈的那个
+            let earlier = blocks.prefix { $0.id != block.id }.flatMap { cutouts[$0.id]?.parts ?? [] }
+            let fresh = found.parts.filter { part in !earlier.contains { Self.overlaps($0, part) } }
+            cutouts[block.id] = Cutout(block: block, parts: fresh, singles: found.singles, runs: fresh.map(Self.runs))
+        }
+    }
+
+    /// 两个零件的豆子叠在一起（不是框叠在一起：圆环里套着小零件是正常的）
+    private static func overlaps(_ a: BeadPart, _ b: BeadPart) -> Bool {
+        guard a.bounds.intersects(b.bounds) else { return false }
+        return runs(b).contains { a.hasMaskedBead(at: CGPoint(x: $0.midX, y: $0.midY)) }
+    }
+
+    private static func runs(_ part: BeadPart) -> [CGRect] {
+        guard let mask = part.maskCells else { return [part.bounds] }
+        var result: [CGRect] = []
+        for r in mask.indices {
+            var c = 0
+            while c < mask[r].count {
+                guard mask[r][c] == BeadPart.maskBead else { c += 1; continue }
+                let start = c
+                while c < mask[r].count, mask[r][c] == BeadPart.maskBead { c += 1 }
+                result.append(part.cellRect(row: r, col: start).union(part.cellRect(row: r, col: c - 1)))
+            }
+        }
+        return result
     }
 }

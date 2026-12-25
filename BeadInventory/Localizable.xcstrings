@@ -15078,7 +15078,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Zone mode"
+            "value" : "Area mode"
           }
         }
       }
@@ -15088,57 +15088,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Zones"
-          }
-        }
-      }
-    },
-    "零件按区画在同一张网格上，每个区只需对齐一次" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Pieces in a zone share one grid, so you align each zone once"
-          }
-        }
-      }
-    },
-    "未能测出网格，请添加区域或改用多零件模式" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Grid not found. Add an area or use multi-piece mode."
-          }
-        }
-      }
-    },
-    "%lld / %lld 个零件已对齐" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%lld / %lld pieces aligned"
-          }
-        }
-      }
-    },
-    "查看未对齐" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Show unaligned"
-          }
-        }
-      }
-    },
-    "全部零件" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "All pieces"
+            "value" : "Areas"
           }
         }
       }
@@ -15148,7 +15098,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Zone %@"
+            "value" : "Area %@"
           }
         }
       }
@@ -15169,16 +15119,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Delete area"
-          }
-        }
-      }
-    },
-    "在图上拖动，圈出一块区域" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Drag on the pattern to mark an area"
           }
         }
       }
@@ -15228,7 +15168,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Replace zone mode progress?"
+            "value" : "Replace area mode progress?"
           }
         }
       }
@@ -15239,6 +15179,126 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Each project keeps piece data for one mode only. If you continue, existing pieces, colors and layouts will be replaced by this scan."
+          }
+        }
+      }
+    },
+    "同一区域的零件共用一张网格，每个区域只需对齐一次" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pieces in an area share one grid, so you align each area once"
+          }
+        }
+      }
+    },
+    "在图上拖动，圈出 %@ 区" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Drag on the pattern to mark area %@"
+          }
+        }
+      }
+    },
+    "尚未划分区域" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No areas yet"
+          }
+        }
+      }
+    },
+    "整张为一个区" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Whole sheet as one area"
+          }
+        }
+      }
+    },
+    "未能测出 %@ 区的网格，请删除后重新圈选" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Grid not found in area %@. Delete it and mark it again."
+          }
+        }
+      }
+    },
+    "%lld 个零件" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld pieces"
+          }
+        }
+      }
+    },
+    "已忽略 %lld 个单格" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld single cells ignored"
+          }
+        }
+      }
+    },
+    "下一步：下一张图纸" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Next: next sheet"
+          }
+        }
+      }
+    },
+    "下一步：划分区域" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Next: mark areas"
+          }
+        }
+      }
+    },
+    "更新零件？" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Update pieces?"
+          }
+        }
+      }
+    },
+    "区域或网格已更改。继续后，受影响零件的名称、颜色及排布结果将被清除，其余零件保持不变。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Areas or grids have changed. If you continue, names, colors and layouts of the affected pieces will be cleared. Other pieces stay as they are."
+          }
+        }
+      }
+    },
+    "正在准备图纸…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Preparing sheet…"
           }
         }
       }

@@ -20,8 +20,9 @@
 //  整张图、或者图上的一个区里，零件都画在同一张网格上时，不用一个零件一个零件地对格子。那是单独的一种模式
 //  （`PatternMode.aligned`，这里是 `alignsSheet`），跟多零件模式共用这个容器，差别只有两处：
 //
-//      圈零件区之后先去「分区对齐」（`PartsSheetGridStepView`），每个区对一次，再到零件清单
-//      清单之后只有没对上的零件才去「量格子」，全对上了就直接去底色
+//      圈零件区之后不找零件，先去「分区对齐」（`PartsSheetGridStepView`）：用户圈出每个区，
+//      每个区对准一次格子，再按连通区切出零件，然后到零件清单
+//      清单之后直接去底色。只有用户在区外面自己补的框才去「量格子」
 //
 //  多零件模式的步骤一步都不受影响。两种模式的数据存在同一列，用 `isSheetAligned` 区分是谁做的；
 //  一个项目只留一份，换模式重新识别之前要先问（见 `replacesOtherMode`）。
@@ -71,8 +72,10 @@ struct PartsSheetFlowView: View {
     @State private var sheetGridPage = 0
     /// 分区对齐时每张图纸分了哪几块、各自的网格。跟着进度一起存，下次打开不用重新量、重新圈。
     @State private var sheetBlocks: [Int: [PartsGridBlock]] = [:]
-    /// 上次按下「下一步」时套到零件上的分区
+    /// 现有的零件是照哪些分区切出来的
     @State private var appliedBlocks: [Int: [PartsGridBlock]] = [:]
+    /// 重切零件要先问过用户时，切好的先放在这里
+    @State private var pendingCut: (page: Int, parts: [BeadPart])?
     /// 有字节但解不出图。跟「这个项目本来就没有图」是两回事，说法也不一样。
     @State private var imageUnreadable = false
     /// 零件区的高清版。圈完区之后现裁，后面所有步骤（找零件 / 量格子 / 判色 / 抠格子）都用它。
@@ -185,6 +188,8 @@ struct PartsSheetFlowView: View {
         case confirmRedetect
         /// 项目里有另一种模式的进度，在这个模式里识别零件会盖掉它。
         case confirmReplaceOtherMode
+        /// 改了分区，重切会丢掉已经判好的颜色和摆放。
+        case confirmRecut
         /// 重新判色会洗掉用户在核对页一格一格改过的色号。
         case confirmReclassify
         /// 判色时有零件的框里取不到图。出路是回零件清单改那几个框。
@@ -210,6 +215,7 @@ struct PartsSheetFlowView: View {
             case .loadFailed: return "load"
             case .confirmRedetect: return "redetect"
             case .confirmReplaceOtherMode: return "replaceOtherMode"
+            case .confirmRecut: return "recut"
             case .confirmReclassify: return "reclassify"
             case .classifyNote(let text): return "note:\(text)"
             case .legendNote(let text): return "legend:\(text)"
@@ -246,6 +252,8 @@ struct PartsSheetFlowView: View {
                             onContinue: { startDetection() },
                             projectId: project.id,
                             onSourceLoaded: { Task { await reloadFromSource() } },
+                            actionTitle: alignsSheet ? "下一步：划分区域" : "开始识别零件",
+                            actionIcon: alignsSheet ? "rectangle.split.1x2" : "square.on.square.dashed",
                             pageCount: pageCount,
                             page: $regionPage
                         )
@@ -450,7 +458,16 @@ struct PartsSheetFlowView: View {
                     title: alignsSheet ? Text("覆盖多零件模式的进度？") : Text("覆盖分区对齐模式的进度？"),
                     message: Text("每个项目只保留一种模式的零件数据。继续后，原有的零件、颜色及排布结果将被本次识别结果替换。"),
                     primaryButton: .cancel(Text("取消")),
-                    secondaryButton: .destructive(Text("继续")) { runDetection() }
+                    secondaryButton: .destructive(Text("继续")) {
+                        if alignsSheet { commitCut() } else { runDetection() }
+                    }
+                )
+            case .confirmRecut:
+                return Alert(
+                    title: Text("更新零件？"),
+                    message: Text("区域或网格已更改。继续后，受影响零件的名称、颜色及排布结果将被清除，其余零件保持不变。"),
+                    primaryButton: .cancel(Text("取消")),
+                    secondaryButton: .destructive(Text("继续")) { commitCut() }
                 )
             // 判色是从头重算每一格，用户在核对页一格一格改过的色号会被整片盖掉 ——
             // 那是几天的活，而在这个改动之前，触发它只要在这一屏点一下。
@@ -641,9 +658,11 @@ struct PartsSheetFlowView: View {
                 } else {
                     self.path = saved.parts.contains(where: \.hasCells)
                         ? steps([.list, .cellSize, .baseColor, .review])
-                        // 分区对齐模式里还没对过格子的，回到对齐那一屏
-                        : alignsSheet && !PartsListStepView.numberingInUse(saved.parts) ? [.sheetGrid] : steps([.list])
+                        : steps([.list])
                 }
+            } else if !self.sheetBlocks.isEmpty, low != nil {
+                // 圈了区还没切零件就退出的，接着圈
+                self.path = [.sheetGrid]
             }
         }
         self.didLoadOnce = true
@@ -833,6 +852,17 @@ struct PartsSheetFlowView: View {
     /// 第一屏是从后面任何一屏一路返回就能到的地方，而它唯一的主按钮就是「开始找零件」。
     /// 直接重跑的话，判过色的几万格、摆好的拼豆板一声不响全没了。
     private func startDetection() {
+        if alignsSheet {
+            // 分区对齐模式不在这里找零件：先圈区、对格子，再切
+            busy = String(localized: "正在准备图纸…")
+            Task {
+                await prepareWorkImage()
+                busy = nil
+                sheetGridPage = 0
+                path = [.sheetGrid]
+            }
+            return
+        }
         // 零件还在、零件区没动过、底下的图也还是同一张：他多半只是退回来看一眼框。
         // 送回零件清单，别重跑。
         //
@@ -840,8 +870,7 @@ struct PartsSheetFlowView: View {
         // 重新识别一次，这时候把他直接推去零件清单，他手里还是低清图上找出来的零件，
         // 而唯一的出路是把框挪一个像素 —— 没人猜得到。
         if !parts.isEmpty, detectedROIs == rois, detectedGeneration == sourceGeneration {
-            // 分区对齐模式里一个零件都还没对过格子的，接着去对齐，别让他错过那一屏
-            path = alignsSheet && !PartsListStepView.numberingInUse(parts) ? [.sheetGrid] : steps([.list])
+            path = [.list]
             return
         }
         // 已经有零件了就先问一句，说清楚会丢什么。
@@ -915,9 +944,6 @@ struct PartsSheetFlowView: View {
             // 板上画不出东西，又因为 boards 非空进不了自动排版，那一屏成了死胡同。
             self.calibrations = Array(repeating: nil, count: currentROIs.count)
             self.cellSizePage = self.firstPageWithParts
-            self.sheetBlocks = [:]
-            self.appliedBlocks = [:]
-            self.sheetGridPage = self.firstPageWithParts
             self.boards = []
             self.boardSpacing = nil
             self.palette = []
@@ -926,7 +952,7 @@ struct PartsSheetFlowView: View {
             self.busy = nil
             self.dirty = true
             self.persist()
-            if self.path.isEmpty { self.path = self.alignsSheet ? [.sheetGrid] : [.list] }
+            if self.path.isEmpty { self.path = [.list] }
         }
     }
 
@@ -982,7 +1008,6 @@ struct PartsSheetFlowView: View {
         let colors = inventoryManager.beadColors
         let base = emptyHex
         let any = anyColorHex
-        let keepsLightBeads = alignsSheet
         busy = "正在看每格什么颜色…"
 
         Task.detached(priority: .userInitiated) {
@@ -996,7 +1021,6 @@ struct PartsSheetFlowView: View {
                 availableColors: colors,
                 emptyHex: base,
                 anyColorHex: any,
-                keepsLightBeads: keepsLightBeads,
                 progress: { done, total in
                     Task { @MainActor in busy = "正在看每格什么颜色…（\(done)/\(total)）" }
                 }
@@ -1051,19 +1075,12 @@ struct PartsSheetFlowView: View {
                 PartsSheetGridStepView(
                     work: pageWork,
                     roi: rois.indices.contains(page) ? rois[page] : roi,
-                    parts: parts.filter { $0.pageIndex == page },
+                    page: page,
+                    keptParts: parts.filter { $0.pageIndex == page },
+                    keptBlocks: appliedBlocks[page] ?? [],
                     blocks: Binding(get: { sheetBlocks[page] ?? [] }, set: { sheetBlocks[page] = $0; dirty = true }),
-                    onContinue: {
-                        // 分区和网格没动过就只管还没对好的，别盖掉在「量格子」里单独调过的零件
-                        applySheetGrid(page: page, keepingConfirmed: appliedBlocks[page] == sheetBlocks[page])
-                        appliedBlocks[page] = sheetBlocks[page]
-                        persist()
-                        if let next = nextPageWithParts(after: page) {
-                            sheetGridPage = next
-                        } else {
-                            path = steps([.list])
-                        }
-                    }
+                    hasNextPage: nextReadablePage(after: page) != nil,
+                    onContinue: { finishZones(page: page, cut: $0) }
                 )
                 .id(page)
             } else {
@@ -1077,21 +1094,92 @@ struct PartsSheetFlowView: View {
         alignsSheet ? [.sheetGrid] + after : after
     }
 
-    private func applySheetGrid(page: Int, keepingConfirmed: Bool) {
-        guard let blocks = sheetBlocks[page], calibrations.indices.contains(page),
-              let calibration = blocks.compactMap(\.calibration).first else { return }
-        var updated = parts
-        PartsSheetGrid.apply(blocks, to: &updated, page: page, keepingConfirmed: keepingConfirmed)
-        parts = updated
-        // 没对上的零件到「量格子」时，从这个格距开始对
-        if !keepingConfirmed || calibrations[page] == nil { calibrations[page] = calibration }
+    private func nextReadablePage(after page: Int) -> Int? {
+        ((page + 1)..<max(pageCount, page + 1)).first { pages[$0] != nil }
+    }
+
+    /// 这一张的区都圈好了。会丢东西的先问一句。
+    private func finishZones(page: Int, cut: [BeadPart]) {
+        pendingCut = (page, cut)
+        let kept = Set(cut.map(\.id))
+        if replacesOtherMode {
+            prompt = .confirmReplaceOtherMode
+        } else if parts.contains(where: { $0.pageIndex == page && !kept.contains($0.id) && ($0.hasCells || $0.customName != nil) }) {
+            prompt = .confirmRecut
+        } else {
+            commitCut()
+        }
+    }
+
+    /// 把切好的零件换进清单。没动过的区里那些零件还是原来那一份，颜色和摆放都留着。
+    private func commitCut() {
+        guard let (page, cut) = pendingCut else { return }
+        pendingCut = nil
+        // 区外面用户自己补的框不归这一屏管，留着
+        let zones = appliedBlocks[page] ?? []
+        let cutIds = Set(cut.map(\.id))
+        let manual = parts.filter { part in
+            part.pageIndex == page && !cutIds.contains(part.id) && !zones.contains { $0.contains(part) }
+                && !(sheetBlocks[page] ?? []).contains { $0.contains(part) }
+        }
+        let before = parts.map(\.id)
+        let updated = parts.filter { $0.pageIndex != page } + cut + manual
+        if Set(before) != Set(updated.map(\.id)) || before.isEmpty {
+            parts = PartsListStepView.ordered(updated)
+            let live = Set(parts.map(\.id))
+            // 板上指着旧零件的摆放必须一起清，理由见 `runDetection`
+            for index in boards.indices { boards[index].placements.removeAll { !live.contains($0.partId) } }
+            if boards.allSatisfy(\.placements.isEmpty) {
+                boards = []
+                boardSpacing = nil
+            }
+            assembled.formIntersection(live)
+        }
+        replacesOtherMode = false
+        appliedBlocks[page] = sheetBlocks[page]
+        if calibrations.indices.contains(page) {
+            // 区外面自己补的框去「量格子」时，从这个格距开始对
+            calibrations[page] = sheetBlocks[page]?.compactMap(\.calibration).first
+        }
+        detectedROIs = rois
+        detectedGeneration = sourceGeneration
         dirty = true
+        persist()
+        if let next = nextReadablePage(after: page) {
+            sheetGridPage = next
+        } else if parts.isEmpty {
+            prompt = .detectFoundNothing
+        } else {
+            path = steps([.list])
+        }
+    }
+
+    /// 清单里补的、合并的、拆开的、改过框的零件：落在某个区里的，按那个区的网格定好格子。
+    private func fillEditedParts() async {
+        let targets = parts.filter { !$0.isGridConfirmed && !$0.hasCells }
+        guard !targets.isEmpty else { return }
+        busy = String(localized: "正在识别零件…")
+        let source = pages, zones = appliedBlocks, all = parts
+        let filled = await Task.detached(priority: .userInitiated) { () -> [BeadPart] in
+            targets.compactMap { target in
+                guard let work = source.work(for: target),
+                      let calibration = zones[target.pageIndex]?.first(where: { $0.contains(target) })?.calibration
+                else { return nil }
+                let others = all.filter { $0.id != target.id && $0.pageIndex == target.pageIndex && $0.maskCells != nil }
+                return PartsSheetGrid.fill(target, others: others, work: work, calibration: calibration)
+            }
+        }.value
+        busy = nil
+        for part in filled {
+            if let index = parts.firstIndex(where: { $0.id == part.id }) { parts[index] = part }
+        }
+        if !filled.isEmpty { dirty = true }
     }
 
     /// 从零件清单往下走。多零件模式去量格子。
     ///
-    /// 分区对齐模式：清单里补的、合并的、改过框的零件先按那张网格套一次，
-    /// 全都有网格了就直接去底色，还有没对上的才去「量格子」。
+    /// 分区对齐模式：清单里改过框的先按所在区的网格定好格子，然后直接去底色。
+    /// 区外面自己补的框没有网格，才去「量格子」。
     private func continueFromList() {
         guard alignsSheet else {
             persist()
@@ -1099,13 +1187,15 @@ struct PartsSheetFlowView: View {
             path = steps([.list, .cellSize])
             return
         }
-        for page in sheetBlocks.keys { applySheetGrid(page: page, keepingConfirmed: true) }
-        persist()
-        if let page = nextPageToAlign(from: 0) {
-            cellSizePage = page
-            path = steps([.list, .cellSize])
-        } else {
-            path = steps([.list, .cellSize, .baseColor])
+        Task {
+            await fillEditedParts()
+            persist()
+            if let page = nextPageToAlign(from: 0) {
+                cellSizePage = page
+                path = steps([.list, .cellSize])
+            } else {
+                path = steps([.list, .cellSize, .baseColor])
+            }
         }
     }
 
@@ -1382,7 +1472,6 @@ struct PartsSheetFlowView: View {
         let colors = inventoryManager.beadColors
         let base = emptyHex
         let any = anyColorHex
-        let keepsLightBeads = alignsSheet
         let judged = await Task.detached(priority: .userInitiated) { () -> [BeadPart] in
             // 没有调色板可沿用（从没判过色 / 老数据）：这几块单独走一遍完整判色。
             // 聚类只看这几块，色号可能跟别处对不齐 —— 但那是退化情形下的次优解，
@@ -1391,7 +1480,7 @@ struct PartsSheetFlowView: View {
                 return PartsCellClassifier.classify(
                     pages: source, parts: pending, roi: currentROI, calibrations: currentCalibrations,
                     colorSystem: colorSystem, legendCodes: legend, availableColors: colors,
-                    emptyHex: base, anyColorHex: any, keepsLightBeads: keepsLightBeads
+                    emptyHex: base, anyColorHex: any
                 ).parts
             }
             return pending.map { part in

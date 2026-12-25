@@ -846,13 +846,15 @@ struct PartsListStepView: View {
     private var overlappingPartIDs: Set<UUID> {
         let override = shownOverride
         let shown = parts.map { part in
-            (id: part.id, page: part.pageIndex, rect: override?.bounds(for: part) ?? part.bounds)
+            (id: part.id, page: part.pageIndex, rect: override?.bounds(for: part) ?? part.bounds,
+             // 按连通区切出来的零件知道哪几格是自己的，框套着框不会重复算豆子
+             cut: part.maskCells != nil)
         }
         var result: Set<UUID> = []
         for samePage in Dictionary(grouping: shown, by: \.page).values {
             for i in samePage.indices {
                 for j in (i + 1)..<samePage.endIndex
-                where PartsBoxOverlap.overlapsTooMuch(samePage[i].rect, samePage[j].rect) {
+                where !(samePage[i].cut && samePage[j].cut) && PartsBoxOverlap.overlapsTooMuch(samePage[i].rect, samePage[j].rect) {
                     result.insert(samePage[i].id)
                     result.insert(samePage[j].id)
                 }

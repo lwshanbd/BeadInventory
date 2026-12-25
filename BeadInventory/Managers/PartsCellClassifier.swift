@@ -126,14 +126,12 @@ enum PartsCellClassifier {
         availableColors: [BeadColor],
         emptyHex: String? = nil,
         anyColorHex: String? = nil,
-        keepsLightBeads: Bool = false,
         progress: ((Int, Int) -> Void)? = nil
     ) -> Result {
         classify(pages: PartsPages(single: work), parts: parts, roi: roi,
                  calibrations: [calibration], colorSystem: colorSystem,
                  legendCodes: legendCodes, availableColors: availableColors,
-                 emptyHex: emptyHex, anyColorHex: anyColorHex,
-                 keepsLightBeads: keepsLightBeads, progress: progress)
+                 emptyHex: emptyHex, anyColorHex: anyColorHex, progress: progress)
     }
 
     /// 零件分在好几张图纸上时。所有零件**一起**聚类 —— 同一种豆子在哪张图上都得是同一个色号。
@@ -142,7 +140,6 @@ enum PartsCellClassifier {
     /// - Parameters:
     ///   - roi: 第 0 张的零件区。底色没指认时从这里猜。
     ///   - calibrations: 每张一份，下标是第几张
-    ///   - keepsLightBeads: 浅色豆子不跟着底色一起判空，见 `lightBeadClusters`。只有分区对齐模式开。
     static func classify(
         pages: PartsPages,
         parts: [BeadPart],
@@ -153,7 +150,6 @@ enum PartsCellClassifier {
         availableColors: [BeadColor],
         emptyHex: String? = nil,
         anyColorHex: String? = nil,
-        keepsLightBeads: Bool = false,
         progress: ((Int, Int) -> Void)? = nil
     ) -> Result {
         // 底色：用户指认的优先，没指认才自己猜（从整个零件区取 ——
@@ -209,15 +205,24 @@ enum PartsCellClassifier {
             let bitmap = pages.work(for: updated).flatMap { cellBitmap(work: $0, part: updated) }
             let sampled = bitmap.flatMap { sampleCells(bitmap: $0, part: updated) }
             if sampled == nil { unreadableParts += 1 }
-            let labs = sampled
+            var labs = sampled
                 ?? [[LabColor?]](repeating: [LabColor?](repeating: nil, count: max(grid.cols, 0)),
                                  count: max(grid.rows, 0))
+            // 分区对齐模式切零件时已经知道哪几格是豆子：只认那几格，而且不给「空」这个选项。
+            // 浅蓝底上的米白豆子、框里别的零件的豆子，都靠这个分清。
+            if let mask = updated.maskCells {
+                for r in labs.indices {
+                    for c in labs[r].indices where mask[r][c] != BeadPart.maskBead { labs[r][c] = nil }
+                }
+                enclosed.append(mask.map { $0.map { $0 == BeadPart.maskBead } })
+            } else {
+                enclosed.append(enclosedLightCells(bitmap: bitmap, part: updated, labs: labs,
+                                                   backgroundLab: backgroundLab))
+            }
             cellLabs.append(labs)
-            enclosed.append(enclosedLightCells(bitmap: bitmap, part: updated, labs: labs,
-                                               backgroundLab: backgroundLab))
             updated.cells = Array(repeating: Array(repeating: .empty, count: grid.cols), count: grid.rows)
             // 每一格从头重算，用户删过哪几格也一并作废（见 `BeadPart.deletedCells`）
-            updated.deletedCells = nil
+            updated.deletedCells = updated.cellsOfOtherParts
             fittedParts.append(updated)
             progress?(index + 1, parts.count)
         }
@@ -242,7 +247,6 @@ enum PartsCellClassifier {
         var assignments = assignIdentities(
             clusters: clusters,
             backgroundLab: backgroundLab,
-            lightBeads: keepsLightBeads ? lightBeadClusters(clusters, backgroundLab: backgroundLab) : [],
             anyColorLab: anyColorLab,
             colorSystem: colorSystem,
             legendColors: legend.colors,
@@ -689,16 +693,18 @@ enum PartsCellClassifier {
         var memo: [Int32: PartCellFill] = [:]
         var updated = part
         // 同 `classify`：格子整片重算，删过的标记跟着作废
-        updated.deletedCells = nil
+        updated.deletedCells = part.cellsOfOtherParts
+        let mask = part.maskCells
         updated.cells = modes.indices.map { r in
             modes[r].indices.map { c -> PartCellFill in
                 let index = modes[r][c]
+                if let mask, mask[r][c] != BeadPart.maskBead { return .empty }
                 // 没量到的格子当空。这里跟 `classify` 第四趟对齐：它对 `nil` 的那一格
                 // 也是直接判空，两边不一致的话，同一张图纸上补判过的那块会长得不一样。
                 guard index >= 0 else { return .empty }
                 let lab = QuantizedRGB.labTable[Int(index)]
                 // 调色板里一条豆子都没有时只能判空，跟原来一样
-                if walled[r][c], let bead = nearest(lab, allowEmpty: false) { return bead }
+                if walled[r][c] || mask != nil, let bead = nearest(lab, allowEmpty: false) { return bead }
                 if let hit = memo[index] { return hit }
                 let best = nearest(lab, allowEmpty: true) ?? .empty
                 memo[index] = best
@@ -766,26 +772,9 @@ enum PartsCellClassifier {
         var deltaE: Double?
     }
 
-    /// 颜色离底色不远、但其实是浅色豆子的那几类。
-    ///
-    /// `emptyDeltaE` 放得宽，是因为底色在有的图纸上不均匀。可浅蓝底配米白豆子只差十三四，
-    /// 照那个范围，米白豆子整类被判空。能看出来的线索是：图上**另外有一类几乎就是底色**，
-    /// 那一类才是空白；剩下这一类跟底色明显不同、格数又不少，就是豆子。
-    ///
-    /// 网格得对得准才能这么认：格线偏了的话，空白格蹭到描边，颜色也会偏出去几个单位。
-    /// 分区对齐模式的网格是几十个零件一起定的，准；多零件模式不开。
-    private static func lightBeadClusters(_ clusters: [Cluster], backgroundLab: LabColor?) -> Set<Int> {
-        guard let backgroundLab else { return [] }
-        let distance = clusters.map { GridCellSampler.deltaE($0.lab, backgroundLab) }
-        let minCount = Int(Double(clusters.reduce(0) { $0 + $1.count }) * distinctMinShare)
-        guard clusters.indices.contains(where: { distance[$0] <= 4 && clusters[$0].count > minCount }) else { return [] }
-        return Set(clusters.indices.filter { distance[$0] > 8 && clusters[$0].count > minCount })
-    }
-
     private static func assignIdentities(
         clusters: [Cluster],
         backgroundLab: LabColor?,
-        lightBeads: Set<Int> = [],
         anyColorLab: LabColor?,
         colorSystem: ColorSystem,
         legendColors: [BeadColor],
@@ -818,7 +807,7 @@ enum PartsCellClassifier {
         // 所以图例里最近的那个也差得远时，退回全色库：至少每一类还是各自一组，
         // 色号也真的接近，用户改一下就对了。
 
-        return clusters.enumerated().map { index, cluster in
+        return clusters.map { cluster in
             // **先认任意色，再认底色，最后才轮到色号。**
             //
             // 顺序不能反。任意色和底色都不是色号，可它们在图上是实实在在的一大片格子：
@@ -832,8 +821,7 @@ enum PartsCellClassifier {
             if let anyColorLab, GridCellSampler.deltaE(cluster.lab, anyColorLab) <= pickedDeltaE {
                 return Identity(fill: .anyColor, role: .anyColor, hex: hex(of: cluster.lab), deltaE: nil)
             }
-            if let backgroundLab, !lightBeads.contains(index),
-               GridCellSampler.deltaE(cluster.lab, backgroundLab) <= emptyDeltaE {
+            if let backgroundLab, GridCellSampler.deltaE(cluster.lab, backgroundLab) <= emptyDeltaE {
                 return Identity(fill: .empty, role: .empty, hex: hex(of: cluster.lab), deltaE: nil)
             }
             let inLegend = nearest(cluster.lab, in: legendTable)
