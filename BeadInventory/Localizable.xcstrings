@@ -821,6 +821,26 @@
         }
       }
     },
+    "新增的一份未扣减库存" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Extra Copy Not Deducted"
+          }
+        }
+      }
+    },
+    "此项目已扣减过库存，多拼的一份请在库存中手动调整。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stock was already deducted for this project. Adjust your inventory manually for the extra copy."
+          }
+        }
+      }
+    },
     "取消复制" : {
       "localizations" : {
         "en" : {

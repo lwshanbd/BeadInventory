@@ -335,7 +335,8 @@ enum PartCopyEdit {
     case setMirrored(Bool)
     case remove
 
-    /// 复制出来的那份现在是不是镜像的。份数都摆上板了就看板上，否则看零件上记的。
+    /// 复制出来的那份现在是不是镜像的。板上已经有一正一反就算；
+    /// 没有的话，还有份没摆时看零件上记的，全摆上了就不算。
     static func isCopyMirrored(_ part: BeadPart, boards: [PartsBoard]) -> Bool {
         let placed = placedMirrors(of: part.id, in: boards)
         if Set(placed).count == 2 { return true }
@@ -346,61 +347,107 @@ enum PartCopyEdit {
         boards.flatMap(\.placements).filter { $0.partId == partId }.map(\.isMirrored)
     }
 
+    /// 在拼豆板那屏翻过、复制过、或者少拼了一份之后，把零件上记的镜像情况跟板上对齐。
+    /// `before` 是动之前板上那几份翻没翻。
+    ///
+    /// 不对齐的话，用户在板上亲手翻正的那份，取下再摆又会自己翻回去。
+    static func syncMirrors(of part: inout BeadPart, before: [Bool], boards: [PartsBoard]) {
+        guard part.copyCount > 1 else {
+            part.mirrorsCopy = nil
+            part.originalMirrored = nil
+            return
+        }
+        let after = placedMirrors(of: part.id, in: boards)
+        let kinds = Set(after)
+        if !before.isEmpty, after == before.map({ !$0 }) {
+            // 板上这几份一起翻了（整板镜像）：原件也翻了
+            part.originalMirrored = part.isOriginalMirrored ? nil : true
+        } else if kinds.count == 2, Set(before).count == 1 {
+            // 本来朝向一样，翻了其中一份：没动的算原件
+            part.originalMirrored = before[0] ? true : nil
+        }
+        // 还有份没摆时，那份翻不翻只有零件上记着，不能拿板上的盖掉
+        guard after.count >= part.copyCount else { return }
+        part.mirrorsCopy = kinds.count == 2 ? true : nil
+        if kinds.count == 1 { part.originalMirrored = after[0] ? true : nil }
+    }
+
     /// 板上翻过来之后可能跟旁边的零件挨上，这里不管：进拼豆板那屏时
-    /// `PartsBoardRepair` 会把它挪开并告诉用户。
+    /// `PartsBoardRepair` 有空位就挪开并告诉用户，挪不开就留在原地标红。
     func apply(to part: inout BeadPart, boards: inout [PartsBoard]) {
-        let id = part.id
+        let placed = Self.placedMirrors(of: part.id, in: boards)
         switch self {
         case .addMirrored:
+            // 原来那份可能在板上翻过，记下来，之后才认得出哪份是原件
+            if part.copyCount == 1 { part.originalMirrored = placed.first == true ? true : nil }
             part.copies = part.copyCount + 1
             part.mirrorsCopy = true
 
         case .setMirrored(let on):
+            let original = part.isOriginalMirrored
             part.mirrorsCopy = on ? true : nil
-            let placed = Self.placedMirrors(of: id, in: boards)
             if !on {
-                Self.replacePlacements(of: id, in: &boards) { _ in false }
+                Self.replacePlacements(of: part, in: &boards) { _ in original }
             } else if placed.count >= part.copyCount, Set(placed).count == 1 {
                 // 都摆上了而且朝向一样：翻最后那份
-                Self.replacePlacements(of: id, in: &boards) {
+                Self.replacePlacements(of: part, in: &boards) {
                     $0 == placed.count - 1 ? !placed[$0] : placed[$0]
                 }
+                part.originalMirrored = placed[0] ? true : nil
             }
 
         case .remove:
             guard part.copyCount > 1 else { return }
             let next = part.copyCount - 1
+            // 全摆上了而朝向都一样时，哪份都是原件。老图纸没记过原件的朝向，看板上的才准
+            let original = placed.count >= part.copyCount && Set(placed).count == 1
+                ? placed[0] : part.isOriginalMirrored
             part.copies = next > 1 ? next : nil
-            if next == 1 { part.mirrorsCopy = nil }
-            guard Self.placedMirrors(of: id, in: boards).count > next else { return }
-            // 先摘镜像的那份，没有就摘最后一份
-            let all = boards.flatMap(\.placements).filter { $0.partId == id }
-            guard let victim = all.last(where: \.isMirrored) ?? all.last else { return }
-            for index in boards.indices {
-                boards[index].placements.removeAll { $0.id == victim.id }
+            if placed.count > next {
+                // 先摘跟原件朝向相反的那份，没有就摘最后一份
+                let all = boards.flatMap(\.placements).filter { $0.partId == part.id }
+                if let victim = all.last(where: { $0.isMirrored != original }) ?? all.last {
+                    for index in boards.indices {
+                        boards[index].placements.removeAll { $0.id == victim.id }
+                    }
+                }
             }
-            // 只剩一份时它得是原样的
-            if next == 1 { Self.replacePlacements(of: id, in: &boards) { _ in false } }
+            // 只剩一份时它得是原件的朝向。用户可能先在板上取下了原件，留着的是镜像那份
+            if next == 1 { Self.replacePlacements(of: part, in: &boards) { _ in original } }
+            Self.syncMirrors(of: &part, before: [], boards: boards)
         }
     }
 
     /// `mirrored` 的参数是第几份，按板子顺序数，跟 `placedMirrors` 一致。
     private static func replacePlacements(
-        of partId: UUID, in boards: inout [PartsBoard], mirrored: (Int) -> Bool
+        of part: BeadPart, in boards: inout [PartsBoard], mirrored: (Int) -> Bool
     ) {
+        let keys = Set(part.cells.joined().filter(\.needsBead).map(\.groupKey))
         var order = 0
         for b in boards.indices {
-            for p in boards[b].placements.indices where boards[b].placements[p].partId == partId {
+            for p in boards[b].placements.indices where boards[b].placements[p].partId == part.id {
                 let old = boards[b].placements[p]
                 let flag = mirrored(order)
                 order += 1
                 guard flag != old.isMirrored else { continue }
+                // 零件左右留白不一样时，翻过来豆子会偏到另一边，挪回原来那块地方
+                let before = part.footprint(for: old)
+                let after = part.footprint(turns: old.turns, mirrored: flag)
+                let shifts = !before.isEmpty && !after.isEmpty
                 boards[b].placements[p] = PartPlacement(
-                    id: old.id, partId: old.partId, col: old.col, row: old.row,
+                    id: old.id, partId: old.partId,
+                    col: old.col + (shifts ? before.minCol - after.minCol : 0),
+                    row: old.row + (shifts ? before.minRow - after.minRow : 0),
                     turns: old.turns, mirrored: flag
                 )
-                // 颗数没变，进板子那屏时认不出来，得在这里清（理由同 `mirrorCurrentBoard`）
-                boards[b].doneColors = nil
+                // 颗数没变，进板子那屏时认不出来，得在这里清。只动了这一个零件，
+                // 所以只清它用到的色号（同 `PartsBoardStepView.clearDoneColors`）。
+                // 格子等着重判时不知道用了哪些色号，只能整块清
+                if keys.isEmpty {
+                    boards[b].doneColors = nil
+                } else {
+                    for key in keys { boards[b].clearColorDone(key) }
+                }
             }
         }
     }
@@ -875,14 +922,14 @@ enum PartsBoardPacker {
 
     /// 要往板上摆的一份零件。
     ///
-    /// 一个零件不一定只摆一份：用户在板上点「复制」就是想多拼一个，复制出来的那份还可能是镜像的
-    /// （左耳 → 右耳）。要拼几份是零件自己的属性（`BeadPart.copyCount`），哪几份翻过来
-    /// 只有板上知道，所以排版前要把这两件事合成一张「份」的清单。
+    /// 一个零件不一定只摆一份：用户点「复制」或「镜像复制」就是想多拼一个，复制出来的那份还可能是镜像的
+    /// （左耳 → 右耳）。要拼几份是零件自己的属性（`BeadPart.copyCount`），翻没翻已摆的看板上、
+    /// 没摆的看 `missingMirrors`，所以排版前要把这两件事合成一张「份」的清单。
     struct Piece: Sendable {
         let part: BeadPart
         let mirrored: Bool
 
-        /// 每个零件一份、都不翻。进屏第一次排、零件条里挑几个摆，都是这种。
+        /// 每个零件一份、都不翻，不看份数和镜像。App 里排板用 `keeping`，这个只有测试在用。
         static func one(each parts: [BeadPart]) -> [Piece] {
             parts.map { Piece(part: $0, mirrored: false) }
         }
@@ -911,16 +958,16 @@ enum PartsBoardPacker {
     /// 还没摆上板的那几份，各自翻不翻。`placed` 是板上已有的那几份翻没翻。
     ///
     /// 用户要一份镜像的（`BeadPart.mirrorsCopy`），而板上还凑不出一正一反时，
-    /// 缺的份里补一份相反的。其余一律不翻。
+    /// 缺的份里补一份相反的。其余的跟原件朝向一样。
     static func missingMirrors(of part: BeadPart, placed: [Bool]) -> [Bool] {
         let count = part.copyCount - placed.count
         guard count > 0 else { return [] }
-        var flags = Array(repeating: false, count: count)
+        var flags = Array(repeating: part.isOriginalMirrored, count: count)
         guard part.mirrorsCopy == true, Set(placed).count < 2 else { return flags }
         if let first = placed.first {
             flags[0] = !first
         } else if count > 1 {
-            flags[1] = true
+            flags[1].toggle()
         }
         return flags
     }

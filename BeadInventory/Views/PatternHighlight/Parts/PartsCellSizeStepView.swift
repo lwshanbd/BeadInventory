@@ -71,7 +71,7 @@ struct PartsCellSizeStepView: View {
 
     // 单图纸模式（`SinglePatternFlowView`）对的是**整张图纸**，它把整张图纸当成一个
     // 「零件」交给这一屏 —— 量格子这件事两种模式一模一样，没有理由再写一份。
-    // 下面三个开关只改称呼和两处控件，算法一个字都不分叉。
+    // 下面几个开关只改称呼和控件，算法一个字都不分叉。
     /// 这一屏在对什么。nil = 「零件 N」+「第几 / 共几个」（多零件）。
     var subjectLabel: LocalizedStringKey?
     /// 能不能删掉当前这个。单图纸不能：删掉整张图纸没有任何意义。
@@ -80,6 +80,7 @@ struct PartsCellSizeStepView: View {
     var allowsConnectorMark = true
     /// 复制当前这个零件、改复制那份的镜像、取消复制。交给容器做：板上的摆放要一起改，
     /// 而这一屏看不见板子。nil = 不能复制（单图纸只有一整张图纸）。
+    /// 按钮跟「插件」在同一行，`allowsConnectorMark` 关掉时也不显示。
     var onEditCopy: ((UUID, PartCopyEdit) -> Void)?
     /// 复制出来的那份现在是不是镜像的（见 `PartCopyEdit.isCopyMirrored`）
     var isCopyMirrored: (BeadPart) -> Bool = { $0.mirrorsCopy == true }
@@ -420,9 +421,12 @@ struct PartsCellSizeStepView: View {
     private func copyChips(for part: BeadPart) -> some View {
         if let onEditCopy {
             if part.copyCount > 1 {
-                let on = isCopyMirrored(part)
-                chip("镜像", systemImage: "flip.horizontal", on: on) {
-                    onEditCopy(part.id, .setMirrored(!on))
+                // 三份以上时一个开关说不清管哪一份，到拼豆板上逐份翻
+                if part.copyCount == 2 {
+                    let on = isCopyMirrored(part)
+                    chip("镜像", systemImage: "flip.horizontal", on: on) {
+                        onEditCopy(part.id, .setMirrored(!on))
+                    }
                 }
                 chip("取消复制", systemImage: "xmark", on: false) {
                     onEditCopy(part.id, .remove)

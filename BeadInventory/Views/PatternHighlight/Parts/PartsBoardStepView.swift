@@ -2289,6 +2289,8 @@ struct PartsBoardStepView: View {
         let hadDoneColors = boards[boardIndex].doneColors != nil
         boards[boardIndex].doneColors = nil
         let cols = boards[boardIndex].cols
+        let affected = Set(boards[boardIndex].placements.map(\.partId))
+        let before = boards
         boards[boardIndex].placements = boards[boardIndex].placements.map { old in
             guard let part = parts.first(where: { $0.id == old.partId }) else { return old }
             let oldFootprint = part.footprint(for: old)
@@ -2303,6 +2305,7 @@ struct PartsBoardStepView: View {
             return PartPlacement(id: old.id, partId: old.partId, col: col, row: row,
                                  turns: newTurns, mirrored: newMirrored)
         }
+        for id in affected { syncMirrors(of: id, before: before) }
         // 勾作废了就立刻落盘，同 `clearDoneColors`
         if hadDoneColors { onPersist() }
     }
@@ -2315,6 +2318,15 @@ struct PartsBoardStepView: View {
         } else {
             mirrorCurrentBoard()
         }
+    }
+
+    /// 板上翻过 / 复制过之后，零件上记的镜像情况跟着改（见 `PartCopyEdit.syncMirrors`）
+    private func syncMirrors(of partId: UUID, before: [PartsBoard]) {
+        guard let index = parts.firstIndex(where: { $0.id == partId }) else { return }
+        var part = parts[index]
+        PartCopyEdit.syncMirrors(
+            of: &part, before: PartCopyEdit.placedMirrors(of: partId, in: before), boards: boards)
+        if part != parts[index] { parts[index] = part }
     }
 
     // MARK: - 选中之后能干的事
@@ -2332,6 +2344,7 @@ struct PartsBoardStepView: View {
               let part = parts.first(where: { $0.id == boards[boardIndex].placements[index].partId })
         else { return }
 
+        let before = boards
         let old = boards[boardIndex].placements[index]
         let oldFootprint = part.footprint(for: old)
         let newMirrored = mirror ? !old.isMirrored : old.isMirrored
@@ -2351,11 +2364,13 @@ struct PartsBoardStepView: View {
             boards[boardIndex].placements[index] = PartPlacement(
                 id: id, partId: old.partId, col: col, row: row, turns: newTurns, mirrored: newMirrored
             )
+            if mirror { syncMirrors(of: old.partId, before: before) }
             clearDoneColors(touchedBy: id)
         } else if let spot = PartsBoardPacker.firstFit(newFootprint, occupancy: occupancy) {
             boards[boardIndex].placements[index] = PartPlacement(
                 id: id, partId: old.partId, col: spot.col, row: spot.row, turns: newTurns, mirrored: newMirrored
             )
+            if mirror { syncMirrors(of: old.partId, before: before) }
             clearDoneColors(touchedBy: id)
             flash(mirror
                   ? String(localized: "原位置无法镜像，已移至空余位置。")
@@ -2397,7 +2412,9 @@ struct PartsBoardStepView: View {
             let copy = PartPlacement(partId: part.id, col: hit.col, row: hit.row,
                                      turns: hit.candidate.turns, mirrored: hit.candidate.mirrored)
             parts[index].copies = total
+            let before = boards
             boards[boardIndex].placements.append(copy)
+            syncMirrors(of: part.id, before: before)
             selection = copy.id
             flash(String(localized: "已复制，现在共 \(total) 份"))
             return
@@ -2415,7 +2432,9 @@ struct PartsBoardStepView: View {
         let boardNumber = boards.count + 1
         var board = PartsBoard(size: size)
         board.placements.append(copy)
+        let before = boards
         boards.append(board)
+        syncMirrors(of: part.id, before: before)
         boardSpacing = used
         switchTo(boards.count - 1)
         selection = copy.id
@@ -2431,12 +2450,9 @@ struct PartsBoardStepView: View {
               parts[index].copyCount > 1 else { return }
         let next = parts[index].copyCount - 1
         parts[index].copies = next > 1 ? next : nil
-        // 不拼的就是镜像那份（剩下的都摆上了，朝向又一样），这个标记跟着作废 ——
+        // 剩下的都摆上了而朝向一样，说明不拼的是相反的那份，标记要跟着作废 ——
         // 留着的话，下次取下一份再摆，它会自己翻过来
-        let placed = PartCopyEdit.placedMirrors(of: partId, in: boards)
-        if next == 1 || (placed.count >= next && Set(placed).count < 2) {
-            parts[index].mirrorsCopy = nil
-        }
+        syncMirrors(of: partId, before: boards)
         flash(next > 1
               ? String(localized: "这个零件改为拼 \(next) 份")
               : String(localized: "这个零件改为只拼 1 份"))

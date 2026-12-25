@@ -767,9 +767,13 @@ struct PartsListStepView: View {
                 guard let index = parts.firstIndex(where: { $0.id == id }) else { return }
                 // 插件标记跟着拆出来的每一块走（同合并那条）：一块插件拆成两块，
                 // 两块都还是插件。不带的话用户得回「量格子」逐块重标，而他记得自己标过。
+                // 要拼几份、镜像不镜像也一样，不带的话会悄悄变回一份，豆子跟着少扣。
                 let replacements = mine.map {
-                    BeadPart(rowBand: target.rowBand, bounds: $0.bounds,
-                             isConnector: target.isConnector, page: target.page)
+                    var piece = BeadPart(rowBand: target.rowBand, bounds: $0.bounds,
+                                         isConnector: target.isConnector, copies: target.copies,
+                                         page: target.page)
+                    piece.mirrorsCopy = target.mirrorsCopy
+                    return piece
                 }
                 var next = parts
                 next.remove(at: index)
