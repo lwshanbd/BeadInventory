@@ -16,6 +16,9 @@ class HistoryManager: ObservableObject {
 
     // SwiftData ModelContext
     private var modelContext: ModelContext?
+    /// 跟 `modelContext` 一起留着。`ModelContainer.mainContext` 不会留住它的容器，容器先释放的话，
+    /// 延迟存盘那一下 SwiftData 会直接崩，`catch` 接不住。App 里容器一直都在，测试里不是。
+    private var modelContainer: ModelContainer?
 
     // 最大记录数
     private let maxRecords = 100
@@ -52,6 +55,7 @@ class HistoryManager: ObservableObject {
 
     // 设置 ModelContext
     func setModelContext(_ context: ModelContext) {
+        self.modelContainer = context.container
         self.modelContext = context
         // 安装新上下文前清掉旧残留（生产仅启动调用一次、此时本为空；也避免单例在测试间串味），
         // 并取消可能挂着的防抖保存，防止旧上下文的待保存落到新库上。
