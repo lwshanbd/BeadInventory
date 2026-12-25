@@ -1,0 +1,25 @@
+{
+  "cli_version": "0.7.7",
+  "checkpoint_id": "ec06e2037351",
+  "strategy": "manual-commit",
+  "branch": "fix/history-save-crash",
+  "checkpoints_count": 2,
+  "files_touched": [
+    "BeadInventory/Managers/HistoryManager.swift"
+  ],
+  "sessions": [
+    {
+      "metadata": "/ec/06e2037351/0/metadata.json",
+      "transcript": "/ec/06e2037351/0/full.jsonl",
+      "content_hash": "/ec/06e2037351/0/content_hash.txt",
+      "prompt": "/ec/06e2037351/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 30,
+    "cache_creation_tokens": 40458,
+    "cache_read_tokens": 3556283,
+    "output_tokens": 11135,
+    "api_call_count": 12
+  }
+}
