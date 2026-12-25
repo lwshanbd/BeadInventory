@@ -1,0 +1,23 @@
+{
+  "cli_version": "0.7.7",
+  "checkpoint_id": "2562d88fe7a9",
+  "strategy": "manual-commit",
+  "branch": "claude/parts-sheet-grid-align",
+  "checkpoints_count": 3,
+  "files_touched": null,
+  "sessions": [
+    {
+      "metadata": "/25/62d88fe7a9/0/metadata.json",
+      "transcript": "/25/62d88fe7a9/0/full.jsonl",
+      "content_hash": "/25/62d88fe7a9/0/content_hash.txt",
+      "prompt": "/25/62d88fe7a9/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 272,
+    "cache_creation_tokens": 909407,
+    "cache_read_tokens": 35662304,
+    "output_tokens": 205053,
+    "api_call_count": 126
+  }
+}
