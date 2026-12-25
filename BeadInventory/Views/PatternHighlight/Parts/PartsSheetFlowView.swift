@@ -994,6 +994,8 @@ struct PartsSheetFlowView: View {
                             path = [.list, .cellSize, .baseColor]
                         }
                     },
+                    onEditCopy: { editCopy(of: $0, $1) },
+                    isCopyMirrored: { PartCopyEdit.isCopyMirrored($0, boards: boards) },
                     focusPartId: regridTarget,
                     resumePartId: lastGridPartId,
                     onLeavePart: {
@@ -1080,6 +1082,18 @@ struct PartsSheetFlowView: View {
             get: { calibrations.indices.contains(page) ? calibrations[page] : nil },
             set: { if calibrations.indices.contains(page) { calibrations[page] = $0 } }
         )
+    }
+
+    /// 「测量网格」那屏的镜像复制。零件和板上的摆放一起改，见 `PartCopyEdit`。
+    private func editCopy(of partId: UUID, _ edit: PartCopyEdit) {
+        guard let index = parts.firstIndex(where: { $0.id == partId }) else { return }
+        var part = parts[index]
+        var updated = boards
+        edit.apply(to: &part, boards: &updated)
+        dirty = true
+        parts[index] = part
+        boards = updated
+        persist()
     }
 
     /// 只有这一张图纸上的零件。写回时换掉这一张的那一段，别的张原样不动、顺序不变。

@@ -1279,9 +1279,10 @@ struct PartsColorReviewStepView: View {
         return beads + all.filter { $0.fill == .empty }
     }
 
-    /// 图纸上一共要放多少颗豆子（空格不算）
+    /// 一共要放多少颗豆子（空格不算）。复制过的零件按份数乘：
+    /// 这个数写在「去摆拼豆板」上，得跟下一屏板上的颗数对得上。
     private var totalBeads: Int {
-        groups.filter { $0.fill != .empty }.reduce(0) { $0 + $1.count }
+        parts.reduce(0) { $0 + $1.beadCount * $1.copyCount }
     }
 
     /// 还没核对过的色号（空白也算一项 —— 底色判错是最常见的一种错）

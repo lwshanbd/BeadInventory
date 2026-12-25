@@ -193,10 +193,17 @@ struct BeadPart: Identifiable, Codable, Equatable, Sendable {
     /// 一声不响地没掉 —— 少拼一个零件、少扣一份豆子，而屏幕上一个字都不会提。
     ///
     /// 扣多少颗豆子按它算（见 `PartsSheetUsage`）。哪几份是镜像的不在这儿，那是每份
-    /// 摆在板上的事，记在 `PartPlacement.mirrored` 上。
+    /// 摆在板上的事，记在 `PartPlacement.mirrored` 上；还没摆的看 `mirrorsCopy`。
     ///
     /// **Optional 是为了老数据**（理由同 `gridConfirmed`）。
     var copies: Int?
+
+    /// 复制出来的那份要镜像。在「量格子」那屏点「镜像复制」时记下，那时候板子多半还没排，
+    /// 没有摆放可记。排板时按它决定还没摆的那份翻不翻（见 `PartsBoardPacker.missingMirrors`）；
+    /// 摆上板之后以那一份的 `PartPlacement.mirrored` 为准。
+    ///
+    /// **Optional 是为了老数据**（理由同 `gridConfirmed`）。
+    var mirrorsCopy: Bool?
 
     /// 这个零件在第几张图纸上（从 0 数）。`bounds`、`gridRect` 都是相对**那一张**图归一化的。
     ///

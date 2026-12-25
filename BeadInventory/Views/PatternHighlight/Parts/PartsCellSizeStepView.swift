@@ -78,6 +78,11 @@ struct PartsCellSizeStepView: View {
     var allowsDelete = true
     /// 能不能把当前这个标成插件。单图纸不能：一共就一张图纸，没有「分开排板」这件事。
     var allowsConnectorMark = true
+    /// 复制当前这个零件、改复制那份的镜像、取消复制。交给容器做：板上的摆放要一起改，
+    /// 而这一屏看不见板子。nil = 不能复制（单图纸只有一整张图纸）。
+    var onEditCopy: ((UUID, PartCopyEdit) -> Void)?
+    /// 复制出来的那份现在是不是镜像的（见 `PartCopyEdit.isCopyMirrored`）
+    var isCopyMirrored: (BeadPart) -> Bool = { $0.mirrorsCopy == true }
     /// 「清掉颜色重新对格子」到底会清掉多少。**默认按多零件说实话**：
     /// 那边「再判一次」走的是 `runClassification()`，它重判**整张图纸的每一个零件**
     /// 并整个替换 `parts` —— 只说「清掉这一个」是骗人，四十九个零件手工核对过的
@@ -402,10 +407,40 @@ struct PartsCellSizeStepView: View {
     /// 的写法来：选中 = 填色 + 描边，隔着一米也认得出。
     private func connectorChip(for part: BeadPart) -> some View {
         let on = part.isConnectorPart
-        return Button {
+        return chip("插件", systemImage: "puzzlepiece.extension.fill", on: on) {
             setConnector(!on, for: part)
-        } label: {
-            Label("插件", systemImage: "puzzlepiece.extension.fill")
+        }
+    }
+
+    /// 「镜像复制」：多拼一块左右翻过来的同款零件。图纸常常只画一只左耳，右耳就是它的镜像。
+    ///
+    /// 复制过之后换成两个按钮：「镜像」管复制出来的那份翻不翻（默认翻），
+    /// 「取消复制」撤掉它。不另起一个零件，免得用户把同一块图再对一遍格子、核对一遍颜色。
+    @ViewBuilder
+    private func copyChips(for part: BeadPart) -> some View {
+        if let onEditCopy {
+            if part.copyCount > 1 {
+                let on = isCopyMirrored(part)
+                chip("镜像", systemImage: "flip.horizontal", on: on) {
+                    onEditCopy(part.id, .setMirrored(!on))
+                }
+                chip("取消复制", systemImage: "xmark", on: false) {
+                    onEditCopy(part.id, .remove)
+                }
+            } else {
+                chip("镜像复制", systemImage: "plus.square.on.square", on: false) {
+                    onEditCopy(part.id, .addMirrored)
+                }
+            }
+        }
+    }
+
+    private func chip(_ title: LocalizedStringKey, systemImage: String, on: Bool,
+                      action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: systemImage)
+                .lineLimit(1)
+                .fixedSize()
                 .font(.footnote.weight(.medium))
                 .foregroundColor(on
                                  ? Theme.ColorToken.Morandi.mauve
@@ -652,6 +687,11 @@ struct PartsCellSizeStepView: View {
                             .font(.footnote.monospacedDigit())
                             .foregroundColor(Theme.ColorToken.Text.tertiary)
                     }
+                    if sample.copyCount > 1 {
+                        Text("共 \(sample.copyCount) 份")
+                            .font(.footnote.monospacedDigit())
+                            .foregroundColor(Theme.ColorToken.Text.tertiary)
+                    }
                     Spacer()
                     if allowsDelete {
                         // 一个一个过的时候才发现「这块根本不是零件」（水印、一行字）是常事，
@@ -678,17 +718,22 @@ struct PartsCellSizeStepView: View {
                 // 地方：用户翻到哪一块，眼前就是那一块的大图，认得出它是不是插件。
                 // 零件清单那屏是一片缩略图，看不清；到了拼豆板那屏，板已经排完了。
                 if allowsConnectorMark {
-                    HStack(spacing: Theme.Spacing.sm) {
-                        connectorChip(for: sample)
+                    VStack(alignment: .leading, spacing: Theme.Spacing.xs) {
+                        HStack(spacing: Theme.Spacing.sm) {
+                            connectorChip(for: sample)
+                            copyChips(for: sample)
+                            Spacer(minLength: 0)
+                        }
 
-                        // 这一句说的是按下去之后板子会变成什么样，不是「插件是什么」。
-                        // 不写的话，这个开关按下去在本屏一点变化都没有 ——
+                        // 这一句说的是标了插件之后板子会变成什么样，不是「插件是什么」：
                         // 效果要翻过三屏、到拼豆板那儿才看得见。
-                        Text("排拼豆板时单独占一块板")
-                            .font(.caption)
-                            .foregroundColor(Theme.ColorToken.Text.tertiary)
-                            .fixedSize(horizontal: false, vertical: true)
-                        Spacer(minLength: 0)
+                        // 单独一行、标了才显示：跟按钮挤在一行，它就挨着「镜像复制」，
+                        // 看着像在说复制出来的那块要单独占一块板。
+                        if sample.isConnectorPart {
+                            Text("排拼豆板时单独占一块板")
+                                .font(.caption)
+                                .foregroundColor(Theme.ColorToken.Text.tertiary)
+                        }
                     }
                 }
             }

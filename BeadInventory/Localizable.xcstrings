@@ -811,6 +811,36 @@
         }
       }
     },
+    "镜像复制" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mirrored Copy"
+          }
+        }
+      }
+    },
+    "取消复制" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Remove Copy"
+          }
+        }
+      }
+    },
+    "共 %lld 份" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld copies"
+          }
+        }
+      }
+    },
     "镜像" : {
       "localizations" : {
         "en" : {

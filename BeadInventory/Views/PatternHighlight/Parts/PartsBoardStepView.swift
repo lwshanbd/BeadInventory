@@ -1271,7 +1271,8 @@ struct PartsBoardStepView: View {
     }
 
     private func trayCell(_ part: BeadPart, picking: Bool = false, picked: Bool = false) -> some View {
-        let footprint = part.footprint(turns: 0)
+        // 画点一下会摆上去的那一份：剩下的是镜像那份就画镜像的
+        let footprint = part.footprint(turns: 0, mirrored: missingMirrors(of: part).first ?? false)
         let remaining = remainingCopies(of: part)
         return VStack(spacing: 2) {
             ZStack(alignment: .topLeading) {
@@ -1567,12 +1568,17 @@ struct PartsBoardStepView: View {
     }
 
     /// 这几个零件还差的那些份，交给 packer 用。复制过的零件还差两份就出现两次。
-    /// 都不翻：翻不翻是用户在板上一份一份点的，自动排不替他决定（见 `PartsBoardPacker.Piece`）。
+    /// 翻不翻见 `PartsBoardPacker.missingMirrors`。
     private func remainingPieces(of chosen: [BeadPart]) -> [PartsBoardPacker.Piece] {
         chosen.flatMap { part in
-            Array(repeating: PartsBoardPacker.Piece(part: part, mirrored: false),
-                  count: remainingCopies(of: part))
+            missingMirrors(of: part).map { PartsBoardPacker.Piece(part: part, mirrored: $0) }
         }
+    }
+
+    /// 还没摆上板的那几份翻不翻
+    private func missingMirrors(of part: BeadPart) -> [Bool] {
+        PartsBoardPacker.missingMirrors(
+            of: part, placed: PartCopyEdit.placedMirrors(of: part.id, in: boards))
     }
 
     /// 多选真正勾住的那几个。以零件条现在的内容为准，勾过之后又不在条里的自动作数没了。
@@ -2048,7 +2054,7 @@ struct PartsBoardStepView: View {
         // 全在 packer 里。只有一条跟 `pack` 不一样：那边普通件先排、插件后排，
         // 所以插件板落在最后；这里是两类混着按大小来的，插件板不一定排在后面。
         for item in PartsBoardPacker.ordered(pieces: remainingPieces(of: unplaced)) {
-            if PartsBoardPacker.placeOne(item.piece.part, footprint: item.footprint, into: &boards,
+            if PartsBoardPacker.placeOne(item.piece.part, mirrored: item.piece.mirrored, footprint: item.footprint, into: &boards,
                                          occupancies: &occupancies, size: size, spacing: used,
                                          connectorIds: connectors) != nil {
                 added += 1
@@ -2098,13 +2104,15 @@ struct PartsBoardStepView: View {
 
         // 先大后小、原方向优先，跟自动排走的是同一套规矩。复制过的零件还差几份就摆几份。
         for item in PartsBoardPacker.ordered(pieces: remainingPieces(of: chosen)) {
-            let options = PartsBoardPacker.candidates(for: item.piece.part, footprint: item.footprint)
+            let options = PartsBoardPacker.candidates(for: item.piece.part, mirrored: item.piece.mirrored,
+                                                      footprint: item.footprint)
             guard let hit = PartsBoardPacker.fit(options, in: occupancy) else {
                 missed.insert(item.piece.part.id)
                 continue
             }
             boards[boardIndex].placements.append(PartPlacement(
-                partId: item.piece.part.id, col: hit.col, row: hit.row, turns: hit.candidate.turns
+                partId: item.piece.part.id, col: hit.col, row: hit.row,
+                turns: hit.candidate.turns, mirrored: hit.candidate.mirrored
             ))
             occupancy.add(hit.candidate.footprint, col: hit.col, row: hit.row)
             added += 1
@@ -2174,14 +2182,15 @@ struct PartsBoardStepView: View {
     private func place(_ part: BeadPart) {
         // 这里只认**当前这块板**（用户点的时候看着的就是它），所以不走 packer 的
         // placeOne（那个会挨块板试过去）；「怎么摆」的规矩还是共用 packer 那一份。
-        let options = PartsBoardPacker.candidates(for: part)
+        let options = PartsBoardPacker.candidates(for: part, mirrored: missingMirrors(of: part).first ?? false)
         let used = spacing
 
         if let board = currentBoard,
            let hit = PartsBoardPacker.fit(
                options, in: PartsBoardPacker.occupancy(of: board, parts: parts, spacing: used)) {
             boards[boardIndex].placements.append(PartPlacement(
-                partId: part.id, col: hit.col, row: hit.row, turns: hit.candidate.turns
+                partId: part.id, col: hit.col, row: hit.row,
+                turns: hit.candidate.turns, mirrored: hit.candidate.mirrored
             ))
             return
         }
@@ -2194,7 +2203,8 @@ struct PartsBoardStepView: View {
         }
         var board = PartsBoard(size: size)
         board.placements.append(PartPlacement(
-            partId: part.id, col: hit.col, row: hit.row, turns: hit.candidate.turns
+            partId: part.id, col: hit.col, row: hit.row,
+            turns: hit.candidate.turns, mirrored: hit.candidate.mirrored
         ))
         boards.append(board)
         boardSpacing = used
@@ -2421,6 +2431,12 @@ struct PartsBoardStepView: View {
               parts[index].copyCount > 1 else { return }
         let next = parts[index].copyCount - 1
         parts[index].copies = next > 1 ? next : nil
+        // 不拼的就是镜像那份（剩下的都摆上了，朝向又一样），这个标记跟着作废 ——
+        // 留着的话，下次取下一份再摆，它会自己翻过来
+        let placed = PartCopyEdit.placedMirrors(of: partId, in: boards)
+        if next == 1 || (placed.count >= next && Set(placed).count < 2) {
+            parts[index].mirrorsCopy = nil
+        }
         flash(next > 1
               ? String(localized: "这个零件改为拼 \(next) 份")
               : String(localized: "这个零件改为只拼 1 份"))
