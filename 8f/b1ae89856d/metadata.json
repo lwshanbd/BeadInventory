@@ -1,0 +1,34 @@
+{
+  "cli_version": "0.7.7",
+  "checkpoint_id": "8fb1ae89856d",
+  "strategy": "manual-commit",
+  "branch": "claude/parts-sheet-grid-align",
+  "checkpoints_count": 7,
+  "files_touched": [
+    "BeadInventory.xcodeproj/project.pbxproj",
+    "BeadInventory/Localizable.xcstrings",
+    "BeadInventory/Managers/PartsCellClassifier.swift",
+    "BeadInventory/Models/BeadPartsSheet.swift",
+    "BeadInventory/Views/PatternHighlight/Parts/PartsCellSizeStepView.swift",
+    "BeadInventory/Views/PatternHighlight/Parts/PartsListStepView.swift",
+    "BeadInventory/Views/PatternHighlight/Parts/PartsSheetFlowView.swift",
+    "BeadInventory/Views/PatternHighlight/PatternModeLauncher.swift",
+    "BeadInventory/Views/PatternHighlight/PatternModeSelectionSheet.swift",
+    "CLAUDE.md"
+  ],
+  "sessions": [
+    {
+      "metadata": "/8f/b1ae89856d/0/metadata.json",
+      "transcript": "/8f/b1ae89856d/0/full.jsonl",
+      "content_hash": "/8f/b1ae89856d/0/content_hash.txt",
+      "prompt": "/8f/b1ae89856d/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 52,
+    "cache_creation_tokens": 38289,
+    "cache_read_tokens": 6417435,
+    "output_tokens": 11693,
+    "api_call_count": 19
+  }
+}

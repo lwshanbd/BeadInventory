@@ -1,0 +1,155 @@
+{
+  "cli_version": "0.7.7",
+  "checkpoint_id": "8fb1ae89856d",
+  "session_id": "0cd7731d-d69e-4826-953b-f920898a3996",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-25T03:50:53.527116Z",
+  "branch": "claude/parts-sheet-grid-align",
+  "checkpoints_count": 7,
+  "save_step_count": 2,
+  "files_touched": [
+    "BeadInventory.xcodeproj/project.pbxproj",
+    "BeadInventory/Localizable.xcstrings",
+    "BeadInventory/Managers/PartsCellClassifier.swift",
+    "BeadInventory/Models/BeadPartsSheet.swift",
+    "BeadInventory/Views/PatternHighlight/Parts/PartsCellSizeStepView.swift",
+    "BeadInventory/Views/PatternHighlight/Parts/PartsListStepView.swift",
+    "BeadInventory/Views/PatternHighlight/Parts/PartsSheetFlowView.swift",
+    "BeadInventory/Views/PatternHighlight/PatternModeLauncher.swift",
+    "BeadInventory/Views/PatternHighlight/PatternModeSelectionSheet.swift",
+    "CLAUDE.md"
+  ],
+  "agent": "Claude Code",
+  "model": "claude-opus-5-6",
+  "turn_id": "5987dce03440",
+  "checkpoint_transcript_start": 2080,
+  "transcript_lines_at_start": 2080,
+  "token_usage": {
+    "input_tokens": 52,
+    "cache_creation_tokens": 38289,
+    "cache_read_tokens": 6417435,
+    "output_tokens": 11693,
+    "api_call_count": 19
+  },
+  "skill_events_version": 1,
+  "skill_events": [
+    {
+      "id": "prompt-skill-claude-code-pr-dual-review-2026-12-25T02:53:39.226895Z",
+      "event_type": "prompt_invocation",
+      "skill": {
+        "name": "pr-dual-review"
+      },
+      "source": {
+        "agent": "claude-code",
+        "signal": "prompt_slash_command",
+        "confidence": "explicit"
+      },
+      "turn_id": "fdc72cee7c6a",
+      "timestamp": "2026-12-25T02:53:39.226895Z",
+      "native": {
+        "command": "/pr-dual-review"
+      },
+      "collapse": {
+        "target": "user_message",
+        "label": "/pr-dual-review",
+        "default_collapsed": true
+      }
+    },
+    {
+      "id": "claude-skill-toolu_01DUV49yKPn9AvQ9kUTBZGAd",
+      "event_type": "tool_invocation",
+      "skill": {
+        "name": "pr-review-toolkit:review-pr"
+      },
+      "source": {
+        "agent": "claude-code",
+        "signal": "skill_tool_use",
+        "confidence": "explicit"
+      },
+      "turn_id": "5987dce03440",
+      "transcript_anchor": {
+        "unit": "line",
+        "start": 1117,
+        "end": 1118,
+        "entry_ids": [
+          "f5d49b75-b99b-4b68-86c5-c62134c4b223"
+        ],
+        "tool_use_id": "toolu_01DUV49yKPn9AvQ9kUTBZGAd"
+      },
+      "native": {
+        "tool_name": "Skill",
+        "tool_use_id": "toolu_01DUV49yKPn9AvQ9kUTBZGAd"
+      },
+      "collapse": {
+        "target": "tool_pair",
+        "label": "Skill: pr-review-toolkit:review-pr",
+        "default_collapsed": true
+      }
+    }
+  ],
+  "session_metrics": {
+    "turn_count": 20
+  },
+  "initial_attribution": {
+    "calculated_at": "2026-12-25T03:50:53.070243Z",
+    "agent_lines": 0,
+    "agent_removed": 4,
+    "human_added": 1340,
+    "human_modified": 41,
+    "human_removed": 0,
+    "total_committed": 1346,
+    "total_lines_changed": 1385,
+    "agent_percentage": 0.2888086642599278,
+    "metric_version": 2
+  },
+  "prompt_attributions": [
+    {
+      "checkpoint_number": 1,
+      "user_lines_added": 225,
+      "user_lines_removed": 0,
+      "agent_lines_added": 0,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/skills/ios-simulator-skill/config.json": 9,
+        ".claude/agents/entire-search.md": 25,
+        ".claude/settings.json": 84,
+        ".codex/agents/entire-search.toml": 21,
+        ".codex/hooks.json": 77,
+        "BeadInventory.xcodeproj/xcshareddata/xcodecloud/manifest.json": 9
+      }
+    },
+    {
+      "checkpoint_number": 2,
+      "user_lines_added": 1411,
+      "user_lines_removed": 41,
+      "agent_lines_added": 225,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        "BeadInventory.xcodeproj/project.pbxproj": 8,
+        "BeadInventory/BeadInventoryApp.swift": 10,
+        "BeadInventory/Localizable.xcstrings": 170,
+        "BeadInventory/Managers/PartsCellClassifier.swift": 26,
+        "BeadInventory/Managers/PartsSheetGrid.swift": 276,
+        "BeadInventory/Models/BeadPartsSheet.swift": 5,
+        "BeadInventory/Views/PatternHighlight/Parts/PartsCellSizeStepView.swift": 12,
+        "BeadInventory/Views/PatternHighlight/Parts/PartsListStepView.swift": 47,
+        "BeadInventory/Views/PatternHighlight/Parts/PartsSheetFlowView.swift": 172,
+        "BeadInventory/Views/PatternHighlight/Parts/PartsSheetGridStepView.swift": 564,
+        "BeadInventory/Views/PatternHighlight/PatternModeLauncher.swift": 14,
+        "BeadInventory/Views/PatternHighlight/PatternModeSelectionSheet.swift": 16,
+        "BeadInventoryTests/PartsSheetGridTests.swift": 68,
+        "BeadInventoryTests/TmpZonesProbe.swift": 20,
+        "CLAUDE.md": 3
+      },
+      "user_removed_per_file": {
+        "BeadInventory/Managers/PartsCellClassifier.swift": 3,
+        "BeadInventory/Views/PatternHighlight/Parts/PartsCellSizeStepView.swift": 2,
+        "BeadInventory/Views/PatternHighlight/Parts/PartsListStepView.swift": 1,
+        "BeadInventory/Views/PatternHighlight/Parts/PartsSheetFlowView.swift": 26,
+        "BeadInventory/Views/PatternHighlight/PatternModeLauncher.swift": 6,
+        "BeadInventory/Views/PatternHighlight/PatternModeSelectionSheet.swift": 2,
+        "CLAUDE.md": 1
+      }
+    }
+  ]
+}
