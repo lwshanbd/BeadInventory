@@ -34,7 +34,7 @@ struct PartsListStepView: View {
     let projectId: UUID
     /// 用户在这一屏补了张原图。调用方据此重新裁一次工作图。
     let onSourceLoaded: () -> Void
-    /// 每个零件的格子都定好了（分区对齐模式），下一步不用再量格子
+    /// 分区对齐模式：格子跟着区定好了，下一步不是量格子
     var gridsReady = false
     /// 镜像复制，交给容器做（板上的摆放要一起改）。只有分区对齐模式给：那边不一定经过「量格子」，
     /// 插件和镜像复制得在清单里标。nil = 不显示这两个按钮。

@@ -15223,12 +15223,12 @@
         }
       }
     },
-    "未能测出 %@ 区的网格，请删除后重新圈选" : {
+    "未能测出 %@ 区的网格，请调整区域边框或重新圈选" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Grid not found in area %@. Delete it and mark it again."
+            "value" : "Grid not found in area %@. Adjust its border or mark it again."
           }
         }
       }
@@ -15299,6 +15299,46 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Preparing sheet…"
+          }
+        }
+      }
+    },
+    "无需再次核对零件？" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Skip checking pieces again?"
+          }
+        }
+      }
+    },
+    "所有零件均已按所在区域的网格对齐。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "All pieces are aligned to the grid of their area."
+          }
+        }
+      }
+    },
+    "有 %lld 个零件不在已划分的区域内，尚未对齐网格。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld pieces are outside the marked areas and not aligned to a grid yet."
+          }
+        }
+      }
+    },
+    "核对" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Check"
           }
         }
       }

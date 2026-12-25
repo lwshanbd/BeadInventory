@@ -7,7 +7,8 @@
 //  用户在图上一个一个地圈区：A 区、B 区、C 区……每圈一个，量准它的网格，
 //  再把连在一起的豆子切成零件（见 `PartsSheetGrid`）。切出来的零件用色块标在图上。
 //
-//  手势跟「量格子」一样：单指推格线，双指放大和移动。
+//  选中的区四角和四边中点有把手，拖它改大小。
+//  其余手势跟「量格子」一样：单指推格线，双指放大和移动。
 //  缩到看不清一格的时候不画格线（画出来是一片糊），这时单指也不推格线，免得误碰。
 //
 
@@ -41,15 +42,28 @@ struct PartsSheetGridStepView: View {
     private struct Cutout: Equatable {
         /// 切的时候这个区长什么样。跟现在的对不上就得重切
         let block: PartsGridBlock
-        var parts: [BeadPart]
+        /// 这个区切出来的全部零件。`parts` 是去掉跟前面的区重复的之后剩下的
+        var found: [BeadPart]
+        var parts: [BeadPart] = []
         var singles = 0
         /// 每个零件的豆子，一行里连着的合成一条（归一化）。画色块用
         var runs: [[CGRect]] = []
     }
 
+    private struct CutTrigger: Equatable {
+        let blocks: [PartsGridBlock]
+        let measuring: Bool
+    }
+
     /// 手指正推着格线时挪了多少（归一化），松手才写进 `blocks`
     @State private var liveShift: CGSize = .zero
     @State private var pushingGrid = false
+    /// 正在拖选中那个区的哪个把手，和拖动中的框（归一化）。松手才写进 `blocks`
+    @State private var resizing: Knob?
+    @State private var liveRect: CGRect?
+    /// 这一趟里自动量出来、用户没有手动调过网格的区。只有它们改了框之后才重新量，
+    /// 手动对好的网格不能因为改了一下框就被换掉。
+    @State private var autoFitted: Set<UUID> = []
     @State private var canvasSize: CGSize = .zero
     @State private var zoom: CGFloat = 1
     @State private var lastZoom: CGFloat = 1
@@ -60,6 +74,33 @@ struct PartsSheetGridStepView: View {
     /// 一格在屏幕上小于这么多点就不画格线
     private static let minCellPoints: CGFloat = 7
     private static let maxZoom: CGFloat = 24
+
+    /// 把手在框上的位置：-1 / 0 / 1 分别是左（上）、中、右（下）
+    private struct Knob: Equatable {
+        let x: Int
+        let y: Int
+
+        static let all = [Knob(x: -1, y: -1), Knob(x: 1, y: -1), Knob(x: -1, y: 1), Knob(x: 1, y: 1),
+                          Knob(x: 0, y: -1), Knob(x: 0, y: 1), Knob(x: -1, y: 0), Knob(x: 1, y: 0)]
+
+        func point(in rect: CGRect) -> CGPoint {
+            CGPoint(x: rect.midX + CGFloat(x) * rect.width / 2, y: rect.midY + CGFloat(y) * rect.height / 2)
+        }
+
+        func resize(_ rect: CGRect, by d: CGSize, within limit: CGRect, minSize: CGSize) -> CGRect {
+            var x0 = rect.minX, x1 = rect.maxX, y0 = rect.minY, y1 = rect.maxY
+            if x < 0 { x0 = max(limit.minX, min(x0 + d.width, x1 - minSize.width)) }
+            if x > 0 { x1 = min(limit.maxX, max(x1 + d.width, x0 + minSize.width)) }
+            if y < 0 { y0 = max(limit.minY, min(y0 + d.height, y1 - minSize.height)) }
+            if y > 0 { y1 = min(limit.maxY, max(y1 + d.height, y0 + minSize.height)) }
+            return CGRect(x: x0, y: y0, width: x1 - x0, height: y1 - y0)
+        }
+    }
+
+    /// 框在屏幕上太小时只留四个角，不然把手会挤成一团
+    private static func knobs(for area: CGRect) -> [Knob] {
+        Knob.all.filter { ($0.x != 0 || area.width >= 90) && ($0.y != 0 || area.height >= 90) }
+    }
     private static let partColors: [Color] = [.blue, .orange, .green, .purple, .red, .teal, .yellow]
 
     private var selected: PartsGridBlock? { blocks.first { $0.id == selectedId } ?? blocks.first }
@@ -100,7 +141,8 @@ struct PartsSheetGridStepView: View {
             keepExisting()
             if blocks.isEmpty { drawing = true }
         }
-        .task(id: blocks) { await cutChanged() }
+        // 量完发现网格不用换时 `blocks` 不会变，所以也看 `measuring`
+        .task(id: CutTrigger(blocks: blocks, measuring: measuring)) { await cutChanged() }
     }
 
     // MARK: - 画布
@@ -156,7 +198,7 @@ struct PartsSheetGridStepView: View {
             let t = transform
             let screen = CGRect(origin: .zero, size: size)
             for block in blocks {
-                let area = t.screenRect(block.rect)
+                let area = t.screenRect(shownRect(block))
                 if let c = block.calibration, cellPoints(c) >= Self.minCellPoints {
                     let shift = block.id == selected?.id ? liveShift : .zero
                     context.stroke(gridPath(c, shift: shift, in: area.intersection(screen), transform: t),
@@ -180,11 +222,21 @@ struct PartsSheetGridStepView: View {
             // 名字最后画，免得被零件框压住
             do {
                 for (index, block) in blocks.enumerated() {
-                    let area = t.screenRect(block.rect)
-                    let badge = CGRect(x: area.minX - 4, y: area.minY - 12, width: 24, height: 24)
+                    let area = t.screenRect(shownRect(block))
+                    // 让开角上的把手
+                    let badge = CGRect(x: area.minX + 14, y: area.minY - 12, width: 24, height: 24)
                     context.fill(Path(ellipseIn: badge), with: .color(Theme.ColorToken.Fill.mauve))
                     context.draw(Text(Self.zoneName(index)).font(.footnote.bold()).foregroundColor(Theme.ColorToken.Text.onAccent),
                                  at: CGPoint(x: badge.midX, y: badge.midY))
+                }
+            }
+            if let block = selected, !drawing, !measuring {
+                let area = t.screenRect(shownRect(block))
+                for knob in Self.knobs(for: area) {
+                    let p = knob.point(in: area)
+                    let dot = Path(ellipseIn: CGRect(x: p.x - 8, y: p.y - 8, width: 16, height: 16))
+                    context.fill(dot, with: .color(Theme.ColorToken.Fill.mauve))
+                    context.stroke(dot, with: .color(.white), lineWidth: 2)
                 }
             }
             if let draftRect {
@@ -192,6 +244,11 @@ struct PartsSheetGridStepView: View {
                 context.stroke(Path(draftRect), with: .color(Theme.ColorToken.Morandi.honey), lineWidth: 2)
             }
         }
+    }
+
+    /// 图上画的框。拖把手时跟着手指走
+    private func shownRect(_ block: PartsGridBlock) -> CGRect {
+        block.id == selected?.id ? liveRect ?? block.rect : block.rect
     }
 
     private func gridPath(_ c: PartsGridCalibration, shift: CGSize, in area: CGRect,
@@ -220,15 +277,30 @@ struct PartsSheetGridStepView: View {
     private func beginDrag(at point: CGPoint) {
         if drawing {
             draftStart = point
+        } else if let knob = knob(at: point) {
+            resizing = knob
         } else {
             pushingGrid = linesVisible && !measuring
         }
+    }
+
+    private func knob(at point: CGPoint) -> Knob? {
+        guard !measuring, let block = selected else { return nil }
+        let area = transform.screenRect(block.rect)
+        func distance(_ knob: Knob) -> CGFloat {
+            let p = knob.point(in: area)
+            return hypot(p.x - point.x, p.y - point.y)
+        }
+        return Self.knobs(for: area).filter { distance($0) <= 24 }.min { distance($0) < distance($1) }
     }
 
     private func dragChanged(_ translation: CGSize) {
         if let draftStart {
             draftRect = CGRect(corner: draftStart, to: CGPoint(x: draftStart.x + translation.width,
                                                                y: draftStart.y + translation.height))
+        } else if let resizing, let block = selected {
+            liveRect = resizing.resize(block.rect, by: transform.normalizedDelta(translation), within: roi,
+                                       minSize: transform.normalizedDelta(CGSize(width: 24, height: 24)))
         } else if pushingGrid {
             liveShift = transform.normalizedDelta(translation)
         } else {
@@ -242,6 +314,11 @@ struct PartsSheetGridStepView: View {
             let drawn = draftRect
             dragCancelled()
             if let drawn { addBlock(drawn) }
+        } else if resizing != nil {
+            let rect = liveRect
+            resizing = nil
+            liveRect = nil
+            if let rect { resizeSelected(to: rect) }
         } else if pushingGrid {
             let shift = liveShift
             liveShift = .zero
@@ -255,6 +332,8 @@ struct PartsSheetGridStepView: View {
     private func dragCancelled() {
         draftStart = nil
         draftRect = nil
+        resizing = nil
+        liveRect = nil
         liveShift = .zero
         pushingGrid = false
         pan = lastPan
@@ -336,7 +415,7 @@ struct PartsSheetGridStepView: View {
             } else if measuring {
                 Text("正在测量…").foregroundStyle(Theme.ColorToken.Text.secondary)
             } else if let failed = blocks.firstIndex(where: { $0.calibration == nil }) {
-                Label("未能测出 \(Self.zoneName(failed)) 区的网格，请删除后重新圈选", systemImage: "exclamationmark.triangle")
+                Label("未能测出 \(Self.zoneName(failed)) 区的网格，请调整区域边框或重新圈选", systemImage: "exclamationmark.triangle")
                     .foregroundStyle(Theme.ColorToken.Status.warning)
             } else if !ready {
                 Text("正在识别零件…").foregroundStyle(Theme.ColorToken.Text.secondary)
@@ -470,6 +549,7 @@ struct PartsSheetGridStepView: View {
         guard shift != .zero, let index = selectedIndex, var c = blocks[index].calibration else { return }
         c.originX += shift.width
         c.originY += shift.height
+        autoFitted.remove(blocks[index].id)
         blocks[index].calibration = c
     }
 
@@ -483,6 +563,7 @@ struct PartsSheetGridStepView: View {
         c.originY = c.snappedY(center.y)
         c.cellWidth = next / sheet.width
         c.cellHeight = next / sheet.height
+        autoFitted.remove(blocks[index].id)
         blocks[index].calibration = c
     }
 
@@ -530,6 +611,14 @@ struct PartsSheetGridStepView: View {
         Task { await measure(block.id) }
     }
 
+    private func resizeSelected(to rect: CGRect) {
+        guard let index = selectedIndex, blocks[index].rect != rect else { return }
+        blocks[index].rect = rect
+        let block = blocks[index]
+        guard block.calibration == nil || autoFitted.contains(block.id) else { return }
+        Task { await measure(block.id, keepingSimilar: true) }
+    }
+
     private func removeSelected() {
         guard let id = selected?.id else { return }
         blocks.removeAll { $0.id == id }
@@ -537,6 +626,7 @@ struct PartsSheetGridStepView: View {
         selectedId = blocks.first?.id
         resetView()
         if blocks.isEmpty { drawing = true }
+        resolveOverlaps()
     }
 
     // MARK: - 测量
@@ -545,7 +635,9 @@ struct PartsSheetGridStepView: View {
         if let id = selected?.id { await measure(id) }
     }
 
-    private func measure(_ id: UUID) async {
+    /// - Parameter keepingSimilar: 量出来跟现有的差不多就留着现有的。改框之后用：
+    ///   网格一点没变，框里原来那些零件才认得出是同一个，名字和颜色才留得住。
+    private func measure(_ id: UUID, keepingSimilar: Bool = false) async {
         guard let block = blocks.first(where: { $0.id == id }) else { return }
         let source = work
         measuring = true
@@ -555,7 +647,22 @@ struct PartsSheetGridStepView: View {
         measuring = false
         // 没量出来就别动现有的
         guard let fitted, let index = blocks.firstIndex(where: { $0.id == id }) else { return }
+        autoFitted.insert(id)
+        if keepingSimilar, let current = blocks[index].calibration,
+           Self.agrees(current, fitted, over: blocks[index].rect) { return }
         blocks[index].calibration = fitted
+    }
+
+    /// 两张网格铺满这个区，四个角上都差不到五分之一格
+    private static func agrees(_ a: PartsGridCalibration, _ b: PartsGridCalibration, over rect: CGRect) -> Bool {
+        guard abs(a.cellWidth - b.cellWidth) < a.cellWidth * 0.02 else { return false }
+        return [rect.minX, rect.maxX].allSatisfy { x in
+            let line = a.snappedX(x)
+            return abs(b.snappedX(line) - line) < a.cellWidth * 0.2
+        } && [rect.minY, rect.maxY].allSatisfy { y in
+            let line = a.snappedY(y)
+            return abs(b.snappedY(line) - line) < a.cellHeight * 0.2
+        }
     }
 
     // MARK: - 切零件
@@ -565,25 +672,53 @@ struct PartsSheetGridStepView: View {
         for block in keptBlocks where blocks.contains(block) && cutouts[block.id] == nil {
             let members = keptParts.filter { part in keptBlocks.first { $0.contains(part) }?.id == block.id }
             guard !members.isEmpty else { continue }
-            cutouts[block.id] = Cutout(block: block, parts: members, runs: members.map(Self.runs))
+            cutouts[block.id] = Cutout(block: block, found: members)
         }
+        resolveOverlaps()
     }
 
     /// 区变了就重切那一个。推格线、点加减号会连着变好几次，停下来再切。
     private func cutChanged() async {
         try? await Task.sleep(for: .milliseconds(300))
         for block in blocks where block.calibration != nil && cutouts[block.id]?.block != block {
-            guard !Task.isCancelled else { return }
+            // 正在重新量这个区的格子，量完再切，不然白切一遍
+            guard !Task.isCancelled, !measuring else { return }
             let source = work, limit = roi, index = page
             let found = await Task.detached(priority: .userInitiated) {
                 PartsSheetGrid.extract(work: source, block: block, within: limit, page: index)
             }.value
             guard !Task.isCancelled else { return }
-            // 两个区圈得叠在一起时，零件归先圈的那个
-            let earlier = blocks.prefix { $0.id != block.id }.flatMap { cutouts[$0.id]?.parts ?? [] }
-            let fresh = found.parts.filter { part in !earlier.contains { Self.overlaps($0, part) } }
-            cutouts[block.id] = Cutout(block: block, parts: fresh, singles: found.singles, runs: fresh.map(Self.runs))
+            // 只是框改大改小，框里原来的零件一格没变的话还用原来那份：名字、颜色、摆放都跟着它
+            let known = keptParts + (cutouts[block.id]?.found ?? [])
+            cutouts[block.id] = Cutout(
+                block: block,
+                found: found.parts.map { part in known.first { Self.isSame($0, part) } ?? part },
+                singles: found.singles
+            )
+            resolveOverlaps()
         }
+    }
+
+    /// 两个区圈得叠在一起时，零件归先圈的那个。哪个区变了都要重算：前面的区缩小了，
+    /// 让出来的零件得回到后面的区里。
+    private func resolveOverlaps() {
+        var earlier: [BeadPart] = []
+        for block in blocks {
+            guard var cutout = cutouts[block.id] else { continue }
+            cutout.parts = cutout.found.filter { part in !earlier.contains { Self.overlaps($0, part) } }
+            cutout.runs = cutout.parts.map(Self.runs)
+            cutouts[block.id] = cutout
+            earlier += cutout.parts
+        }
+    }
+
+    /// 是不是同一个零件：占的格子一样，位置也一样
+    private static func isSame(_ a: BeadPart, _ b: BeadPart) -> Bool {
+        guard let ra = a.gridRect, let rb = b.gridRect, a.beadMask == b.beadMask, a.cols > 0, a.rows > 0 else { return false }
+        return abs(ra.minX - rb.minX) < ra.width / CGFloat(a.cols) * 0.1
+            && abs(ra.minY - rb.minY) < ra.height / CGFloat(a.rows) * 0.1
+            && abs(ra.width - rb.width) < ra.width / CGFloat(a.cols) * 0.1
+            && abs(ra.height - rb.height) < ra.height / CGFloat(a.rows) * 0.1
     }
 
     /// 两个零件的豆子叠在一起（不是框叠在一起：圆环里套着小零件是正常的）

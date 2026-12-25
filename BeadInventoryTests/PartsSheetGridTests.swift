@@ -82,4 +82,20 @@ final class PartsSheetGridTests: XCTestCase {
         let redrawn = BeadPart(rowBand: 0, bounds: ring.bounds)
         XCTAssertEqual(PartsSheetGrid.fill(redrawn, others: [inner], work: work, calibration: calibration).beadMask, ring.beadMask)
     }
+
+    /// 在「量格子」里单独对的零件：判色前得知道哪几格是豆子，中间的底色和水印不能算。
+    /// 框得正好、整块都是豆子的那种，也不能把豆子当成底色。
+    func testFillsMissingMasks() {
+        let whole = CGRect(x: 0, y: 0, width: 1, height: 1), work = sheet()
+        let found = PartsSheetGrid.extract(work: work, block: PartsGridBlock(rect: whole, calibration: calibration),
+                                           within: whole, page: 0).parts
+        let bare = found.map { part in
+            var copy = part
+            copy.beadMask = nil
+            return copy
+        }
+        let filled = PartsSheetGrid.fillMissingMasks(bare, all: found, pages: PartsPages(single: work))
+        XCTAssertEqual(filled.map(\.beadMask), found.map(\.beadMask))
+        XCTAssertEqual(filled.map(\.gridRect?.width), found.map(\.gridRect?.width))
+    }
 }

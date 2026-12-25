@@ -206,16 +206,41 @@ enum PartsSheetGrid {
         updated.cols = covering.cols
         updated.gridConfirmed = true
         updated.beadMask = nil
-        guard let grid = readCells(work: work, area: covering.rect, calibration: calibration),
-              grid.rows == covering.rows, grid.cols == covering.cols else { return updated }
-        updated.beadMask = (0..<grid.rows).map { r in
-            String((0..<grid.cols).map { c -> Character in
-                guard grid.beads[r * grid.cols + c] else { return BeadPart.maskBlank }
-                let center = grid.center(r * grid.cols + c)
+        // 往外多看几格才找得到底色：框得正好时，框里可能整块都是豆子
+        let area = covering.rect.insetBy(dx: -calibration.cellWidth * 6, dy: -calibration.cellHeight * 6)
+            .intersection(work.region)
+        guard let grid = readCells(work: work, area: area, calibration: calibration) else { return updated }
+        let r0 = Int(((covering.rect.minY - grid.origin.y) / grid.cell.height).rounded())
+        let c0 = Int(((covering.rect.minX - grid.origin.x) / grid.cell.width).rounded())
+        updated.beadMask = (0..<covering.rows).map { r in
+            String((0..<covering.cols).map { c -> Character in
+                let row = r + r0, col = c + c0
+                guard row >= 0, col >= 0, row < grid.rows, col < grid.cols,
+                      grid.beads[row * grid.cols + col] else { return BeadPart.maskBlank }
+                let center = grid.center(row * grid.cols + col)
                 return others.contains { $0.hasMaskedBead(at: center) } ? BeadPart.maskOther : BeadPart.maskBead
             })
         }
         return updated
+    }
+
+    /// 判色之前调用：格子定好了、却还不知道哪几格是豆子的零件，按它自己的格子补上。
+    /// 在「量格子」里单独对的、改过格子大小的都是这样。不补的话，零件中间的底色和水印会被判成豆子。
+    static func fillMissingMasks(_ targets: [BeadPart], all: [BeadPart], pages: PartsPages) -> [BeadPart] {
+        targets.map { part in
+            guard part.maskCells == nil, let rect = part.gridRect, part.rows > 0, part.cols > 0,
+                  let work = pages.work(for: part) else { return part }
+            let own = PartsGridCalibration(
+                cellWidth: Double(rect.width) / Double(part.cols), cellHeight: Double(rect.height) / Double(part.rows),
+                originX: Double(rect.minX), originY: Double(rect.minY)
+            )
+            let others = all.filter { $0.id != part.id && $0.pageIndex == part.pageIndex && $0.maskCells != nil }
+            var target = part
+            target.bounds = rect
+            var filled = fill(target, others: others, work: work, calibration: own)
+            filled.bounds = part.bounds
+            return filled
+        }
     }
 
     private static func part(_ rect: CGRect, mask: [String], page: Int) -> BeadPart {
