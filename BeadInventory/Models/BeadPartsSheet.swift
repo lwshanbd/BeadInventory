@@ -240,8 +240,9 @@ struct BeadPart: Identifiable, Codable, Equatable, Sendable {
     /// 分区对齐模式切零件时认出来的：框里哪几格是这个零件的豆子。一行一个字符串，一格一个字符，
     /// 见 `maskBead` / `maskBlank` / `maskOther`。零件挨得近时框会叠在一起，光有框说不清哪几格是它的。
     ///
-    /// 改过框、重新量过格子之后就对不上了，所以别直接读它，读 `maskCells`。
-    /// nil = 多零件模式的零件。**Optional 是为了老数据**（理由同 `gridConfirmed`）。
+    /// 改框、挪格线的地方要把它清掉，判色前由 `PartsSheetGrid.fillMissingMasks` 按新格子补。
+    /// 别直接读它，读 `maskCells`。
+    /// nil = 多零件模式的零件，或者还没补上、一颗豆子都没认出来的。**Optional 是为了老数据**（理由同 `gridConfirmed`）。
     var beadMask: [String]?
 
     static let maskBead: Character = "1"
@@ -487,6 +488,9 @@ struct BeadPartsSheet: Codable, Equatable, Sendable {
     /// Optional 是为了老数据（理由见 `boards`）。
     var sheetZones: [[PartsGridBlock]]?
     var isSheetAligned: Bool { sheetZones != nil }
+    /// 现有零件是照哪些分区切出来的。只有改了分区、还没重切就存盘时才有，nil = 跟 `sheetZones` 一样。
+    /// 不分开记的话，下次打开会以为新圈进来的地方已经切过了。
+    var appliedZones: [[PartsGridBlock]]?
     var lastUpdatedAt: Date
 
     init(

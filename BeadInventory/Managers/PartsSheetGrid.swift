@@ -197,6 +197,9 @@ enum PartsSheetGrid {
 
     /// 用户自己补的框、合并出来的框：按所在区的网格定好格子，框里的豆子都算它的，
     /// 已经属于别的零件的除外。
+    ///
+    /// 一颗豆子都没认出来时 `beadMask` 留空，判色时按颜色判：这种框多半是切零件时漏掉、用户亲手补的，
+    /// 不能反过来当成整块都是空的。
     static func fill(_ target: BeadPart, others: [BeadPart], work: PartsWorkImage,
                      calibration: PartsGridCalibration) -> BeadPart {
         let covering = PartsGrid(covering: target.bounds, calibration: calibration)
@@ -206,16 +209,79 @@ enum PartsSheetGrid {
         updated.cols = covering.cols
         updated.gridConfirmed = true
         updated.beadMask = nil
-        guard let grid = readCells(work: work, area: covering.rect, calibration: calibration),
-              grid.rows == covering.rows, grid.cols == covering.cols else { return updated }
-        updated.beadMask = (0..<grid.rows).map { r in
-            String((0..<grid.cols).map { c -> Character in
-                guard grid.beads[r * grid.cols + c] else { return BeadPart.maskBlank }
-                let center = grid.center(r * grid.cols + c)
+        // 往外多看几格才找得到底色：框得正好时，框里可能整块都是豆子
+        let area = covering.rect.insetBy(dx: -calibration.cellWidth * 6, dy: -calibration.cellHeight * 6)
+            .intersection(work.region)
+        guard let grid = readCells(work: work, area: area, calibration: calibration, partial: true) else { return updated }
+        let r0 = Int(((covering.rect.minY - grid.origin.y) / grid.cell.height).rounded())
+        let c0 = Int(((covering.rect.minX - grid.origin.x) / grid.cell.width).rounded())
+        let mask = (0..<covering.rows).map { r in
+            String((0..<covering.cols).map { c -> Character in
+                let row = r + r0, col = c + c0
+                guard row >= 0, col >= 0, row < grid.rows, col < grid.cols,
+                      grid.beads[row * grid.cols + col] else { return BeadPart.maskBlank }
+                let center = grid.center(row * grid.cols + col)
                 return others.contains { $0.hasMaskedBead(at: center) } ? BeadPart.maskOther : BeadPart.maskBead
             })
         }
+        if mask.contains(where: { $0.contains { $0 != BeadPart.maskBlank } }) { updated.beadMask = mask }
         return updated
+    }
+
+    /// 不在任何区里的零件用哪张网格：几张候选里挑格线压得最准的。都压不准返回 nil，由用户手动对。
+    ///
+    /// 单看明暗变化找格线会被色号字带偏（全黑的零件上，白字比格线显眼得多），偏了三分之一格，
+    /// 边上就会多认、漏认豆子，所以要验一遍：格子四边都得有线。
+    static func align(_ bounds: CGRect, candidates: [PartsGridCalibration], work: PartsWorkImage) -> PartsGridCalibration? {
+        var best: (calibration: PartsGridCalibration, share: Double)?
+        for calibration in candidates where calibration.isUsable {
+            let area = bounds.insetBy(dx: -calibration.cellWidth * 2, dy: -calibration.cellHeight * 2).intersection(work.region)
+            guard let grid = readCells(work: work, area: area, calibration: calibration, partial: true), grid.solid > 0 else { continue }
+            let share = Double(grid.framed) / Double(grid.solid)
+            if share > best?.share ?? 0 { best = (calibration, share) }
+        }
+        guard let best, best.share > 0.7 else { return nil }
+        return best.calibration
+    }
+
+    /// 一次填好几个。框叠在一起时一颗豆子只能算给一个零件：从小框填起，填好的马上算「别的零件」，
+    /// 套在圆环里的小零件就不会被圆环再算一遍。
+    /// - Parameter fillOne: 填一个，第二个参数是同一张图纸上已经认好豆子的别的零件。返回 nil = 这个不用填
+    /// - Returns: 填过的那些，次序不保证
+    static func fillAll(_ targets: [BeadPart], all: [BeadPart],
+                        _ fillOne: (BeadPart, [BeadPart]) -> BeadPart?) -> [BeadPart] {
+        var known = all.filter { $0.maskCells != nil }
+        return targets.sorted { $0.bounds.width * $0.bounds.height < $1.bounds.width * $1.bounds.height }.compactMap { target in
+            let others = known.filter { $0.id != target.id && $0.pageIndex == target.pageIndex }
+            guard let filled = fillOne(target, others) else { return nil }
+            if filled.maskCells != nil {
+                known.removeAll { $0.id == filled.id }
+                known.append(filled)
+            }
+            return filled
+        }
+    }
+
+    /// 判色之前调用：格子定好了、却还不知道哪几格是豆子的零件，按它自己的格子补上。
+    /// 单独对过格子的、推过格线或改过格子大小的都是这样。不补的话，零件中间的底色和水印会被判成豆子。
+    static func fillMissingMasks(_ targets: [BeadPart], all: [BeadPart], pages: PartsPages) -> [BeadPart] {
+        let filled = fillAll(targets, all: all) { part, others in
+            guard part.maskCells == nil, let rect = part.gridRect, part.rows > 0, part.cols > 0,
+                  let work = pages.work(for: part) else { return nil }
+            let own = PartsGridCalibration(
+                cellWidth: Double(rect.width) / Double(part.cols), cellHeight: Double(rect.height) / Double(part.rows),
+                originX: Double(rect.minX), originY: Double(rect.minY)
+            )
+            var target = part
+            target.bounds = rect
+            var filled = fill(target, others: others, work: work, calibration: own)
+            filled.bounds = part.bounds
+            // 只是补豆子的位置，不能替用户确认格子
+            filled.gridConfirmed = part.gridConfirmed
+            return filled
+        }
+        let byId = Dictionary(filled.map { ($0.id, $0) }, uniquingKeysWith: { $1 })
+        return targets.map { byId[$0.id] ?? $0 }
     }
 
     private static func part(_ rect: CGRect, mask: [String], page: Int) -> BeadPart {
@@ -244,6 +310,9 @@ enum PartsSheetGrid {
         var origin: CGPoint
         var cell: CGSize
         var beads: [Bool]
+        /// 有豆子或者四边有线的格子有几个，其中四边都有线的有几个。格线压准了，两个数差不多
+        var solid = 0
+        var framed = 0
 
         func center(_ i: Int) -> CGPoint {
             CGPoint(x: origin.x + (CGFloat(i % cols) + 0.5) * cell.width,
@@ -271,13 +340,18 @@ enum PartsSheetGrid {
     }
 
     /// 从图上读一片格子，每格有没有豆子。`area` 里装得下的整格才读。
-    private static func readCells(work: PartsWorkImage, area: CGRect, calibration: PartsGridCalibration) -> CellGrid? {
+    /// - Parameter partial: 被 `area` 的边切掉一点、中心还在里面的格子也读
+    private static func readCells(work: PartsWorkImage, area: CGRect, calibration: PartsGridCalibration,
+                                  partial: Bool = false) -> CellGrid? {
+        // 零件区缩小之后，区外的零件跟工作图可能一点不沾，`area` 是空的
+        guard !area.isNull, !area.isEmpty, calibration.isUsable else { return nil }
         let cw = calibration.cellWidth, ch = calibration.cellHeight
-        // 容半格误差：`area` 正好压在格线上时不能少读一行
-        let c0 = ((Double(area.minX) - calibration.originX) / cw - 0.01).rounded(.up)
-        let r0 = ((Double(area.minY) - calibration.originY) / ch - 0.01).rounded(.up)
-        let cols = Int((Double(area.maxX) - calibration.originX) / cw + 0.01 - c0)
-        let rows = Int((Double(area.maxY) - calibration.originY) / ch + 0.01 - r0)
+        // 容一点误差：`area` 正好压在格线上时不能少读一行
+        let slack = partial ? 0.5 : 0.01
+        let c0 = ((Double(area.minX) - calibration.originX) / cw - slack).rounded(.up)
+        let r0 = ((Double(area.minY) - calibration.originY) / ch - slack).rounded(.up)
+        let cols = Int((Double(area.maxX) - calibration.originX) / cw + slack - c0)
+        let rows = Int((Double(area.maxY) - calibration.originY) / ch + slack - r0)
         guard rows > 0, cols > 0, rows * cols < 400_000 else { return nil }
         let origin = CGPoint(x: calibration.originX + c0 * cw, y: calibration.originY + r0 * ch)
         // 一格 26 像素够看清一像素的格线，再清楚只是更慢
@@ -335,10 +409,14 @@ enum PartsSheetGrid {
                 cells.append(cell)
             }
         }
-        return CellGrid(rows: rows, cols: cols, origin: origin, cell: CGSize(width: cw, height: ch), beads: judge(cells))
+        let judged = judge(cells)
+        return CellGrid(rows: rows, cols: cols, origin: origin, cell: CGSize(width: cw, height: ch), beads: judged.beads,
+                        solid: zip(cells, judged.inked).filter { $0.framed == 4 || $1 }.count,
+                        framed: cells.filter { $0.framed == 4 }.count)
     }
 
-    private static func judge(_ cells: [Cell]) -> [Bool] {
+    /// - Returns: `beads` = 是不是豆子；`inked` = 颜色跟底色不同，不管四边有没有线
+    private static func judge(_ cells: [Cell]) -> (beads: [Bool], inked: [Bool]) {
         // 底色：四周没有格线的格子里最常见的颜色。不能直接取全区最常见的，零件密的时候那是豆子。
         var votes: [Int: (count: Int, color: Pixel)] = [:]
         let open = cells.filter { $0.framed <= 1 }
@@ -346,13 +424,18 @@ enum PartsSheetGrid {
             let key = Int(cell.color.r / 8) << 16 | Int(cell.color.g / 8) << 8 | Int(cell.color.b / 8)
             votes[key, default: (0, cell.color)].count += 1
         }
-        guard let paper = votes.values.max(by: { $0.count < $1.count })?.color else { return cells.map { _ in false } }
+        guard let paper = votes.values.max(by: { $0.count < $1.count })?.color else {
+            return (cells.map { _ in false }, cells.map { _ in false })
+        }
         let square = paper.r * paper.r + paper.g * paper.g + paper.b * paper.b
         func distance(_ a: Pixel, _ b: Pixel) -> Float {
             ((a.r - b.r) * (a.r - b.r) + (a.g - b.g) * (a.g - b.g) + (a.b - b.b) * (a.b - b.b)).squareRoot()
         }
         // 深色底的图纸上「黑线」「压暗」都无从谈起，只看颜色
-        guard paper.sum > 270 else { return cells.map { distance($0.color, paper) > 40 } }
+        guard paper.sum > 270 else {
+            let beads = cells.map { distance($0.color, paper) > 40 }
+            return (beads, beads)
+        }
 
         func isBlack(_ cell: Cell) -> Bool { cell.share(below: 0.3 * paper.sum) > 0.5 }
         func isColored(_ cell: Cell) -> Bool {
@@ -366,10 +449,11 @@ enum PartsSheetGrid {
         let colored = cells.filter { $0.framed == 4 && !isBlack($0) && isColored($0) }
         let printsCodes = colored.isEmpty || colored.filter(hasText).count * 10 >= colored.count * 3
 
-        return cells.map { cell in
+        let beads = cells.map { cell -> Bool in
             if isBlack(cell) { return true }
             if isColored(cell) { return cell.framed >= 3 }
             return cell.edges.allSatisfy { $0 < paper.sum / 6 } && (hasText(cell) || !printsCodes)
         }
+        return (beads, cells.map { isBlack($0) || isColored($0) })
     }
 }

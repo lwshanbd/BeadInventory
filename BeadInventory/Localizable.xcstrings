@@ -15283,12 +15283,12 @@
         }
       }
     },
-    "未能测出 %@ 区的网格，请删除后重新圈选" : {
+    "未能测出 %@ 区的网格，请调整区域边框或重新圈选" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Grid not found in area %@. Delete it and mark it again."
+            "value" : "Grid not found in area %@. Adjust its border or mark it again."
           }
         }
       }
@@ -15359,6 +15359,86 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Preparing sheet…"
+          }
+        }
+      }
+    },
+    "跳过核对" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Skip"
+          }
+        }
+      }
+    },
+    "部分零件未能对齐网格" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Some Pieces Not Aligned"
+          }
+        }
+      }
+    },
+    "有 %lld 个零件未能自动对齐，请手动对齐。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld pieces could not be aligned automatically. Please align them manually."
+          }
+        }
+      }
+    },
+    "手动对齐" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Align Manually"
+          }
+        }
+      }
+    },
+    "是否逐个核对零件？" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Check pieces one by one?"
+          }
+        }
+      }
+    },
+    "所有零件均已对齐网格。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "All pieces are aligned to the grid."
+          }
+        }
+      }
+    },
+    "有 %lld 个零件未按区域网格对齐，已单独自动对齐。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld pieces do not follow an area grid and were aligned automatically."
+          }
+        }
+      }
+    },
+    "逐个核对" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Check Each"
           }
         }
       }
