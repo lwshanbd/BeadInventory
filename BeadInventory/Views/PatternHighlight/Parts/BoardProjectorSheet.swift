@@ -205,8 +205,9 @@ struct BoardProjectorSheet: View {
             VStack(alignment: .leading, spacing: Theme.Spacing.xs) {
                 Group {
                     if inset != nil {
-                        Text("当前排布为 \(suggestedBoard.label)，投影在豆板左上角")
-                            .foregroundColor(Theme.ColorToken.Text.secondary)
+                        // 两个数都写出来：App 分不清这是大板拼小图，还是换了小板忘了改格数
+                        Text("豆板设为 \(BeadBoardSize(cols: projector.boardCols, rows: projector.boardRows).label)，当前排布 \(suggestedBoard.label) 投影在左上角")
+                            .foregroundColor(Theme.ColorToken.Text.primary)
                     } else {
                         Text("当前投影显示的是「\(suggestedBoard.label)」板型，与设置不一致")
                             .foregroundColor(Theme.ColorToken.Status.warning)
@@ -226,8 +227,9 @@ struct BoardProjectorSheet: View {
     }
 
     /// 排布比手上的豆板小时，它在豆板左上角占的那一块。
+    /// 按正在投的内容算，跟外屏同一个来源：单图纸模式不给 `suggestedBoard`，外屏照样画虚线框。
     private var inset: BeadBoardSize? {
-        suggestedBoard?.inset(cols: projector.boardCols, rows: projector.boardRows)
+        (session.content?.board.size ?? suggestedBoard)?.inset(cols: projector.boardCols, rows: projector.boardRows)
     }
 
     // MARK: - 说明

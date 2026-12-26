@@ -627,7 +627,8 @@ struct PartsListStepView: View {
             .buttonStyle(.bordered)
             .tint(allConnectors ? Theme.ColorToken.Morandi.mauve : nil)
 
-            PartGroupMenu(names: BoardPartsGroup.customNames(in: parts), current: groupName) { group in
+            PartGroupMenu(names: BoardPartsGroup.customNames(in: parts), current: groupName,
+                          canClear: !BoardPartsGroup.customNames(in: chosen).isEmpty) { group in
                 var updated = parts
                 for index in updated.indices where selection.contains(updated[index].id) {
                     updated[index].setGroup(group)
@@ -849,12 +850,13 @@ struct PartsListStepView: View {
                 // 插件标记和分组跟着拆出来的每一块走（同合并那条）：一块插件拆成两块，
                 // 两块都还是插件。不带的话用户得回「量格子」逐块重标，而他记得自己标过。
                 // 要拼几份、镜像不镜像也一样，不带的话会悄悄变回一份，豆子跟着少扣。
+                // 读现在这一份，不读检测之前的 `target`：等检测的时候用户可能刚换了组。
+                let current = parts[index]
                 let replacements = mine.map {
-                    var piece = BeadPart(rowBand: target.rowBand, bounds: $0.bounds,
-                                         isConnector: target.isConnector, copies: target.copies,
-                                         page: target.page)
-                    piece.mirrorsCopy = target.mirrorsCopy
-                    piece.boardGroup = target.boardGroup
+                    var piece = BeadPart(rowBand: current.rowBand, bounds: $0.bounds,
+                                         copies: current.copies, page: current.page)
+                    piece.mirrorsCopy = current.mirrorsCopy
+                    piece.setGroup(current.group)
                     return piece
                 }
                 var next = parts

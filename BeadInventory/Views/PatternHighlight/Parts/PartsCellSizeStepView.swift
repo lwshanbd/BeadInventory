@@ -422,7 +422,7 @@ struct PartsCellSizeStepView: View {
     private func groupChip(for part: BeadPart) -> some View {
         var name: String?
         if case .custom(let own) = part.group { name = own }
-        return PartGroupMenu(names: groupNames, current: name) { group in
+        return PartGroupMenu(names: groupNames, current: name, canClear: name != nil) { group in
             setGroup(group, for: part)
         } label: {
             chipLabel(Text(name ?? String(localized: "分组")), systemImage: "tag", on: name != nil)
@@ -736,9 +736,8 @@ struct PartsCellSizeStepView: View {
                     }
                 }
 
-                // 插件的标记摆在这一屏，是因为这里是唯一一个「一个零件一个零件过一遍」的
-                // 地方：用户翻到哪一块，眼前就是那一块的大图，认得出它是不是插件。
-                // 零件清单那屏是一片缩略图，看不清；到了拼豆板那屏，板已经排完了。
+                // 插件和分组在这儿也能标：翻到哪一块，眼前就是那一块的大图，适合逐个认。
+                // 要成批标，去零件清单里多选。
                 if allowsConnectorMark {
                     VStack(alignment: .leading, spacing: Theme.Spacing.xs) {
                         // 能横着滑：分组名是用户起的，复制过之后又多一个按钮，一行不一定放得下
@@ -760,7 +759,7 @@ struct PartsCellSizeStepView: View {
                                 .font(.caption)
                                 .foregroundColor(Theme.ColorToken.Text.tertiary)
                         } else if sample.group != .regular {
-                            Text("排拼豆板时只与同组零件同板")
+                            Text("排拼豆板时，仅与同组零件共用一块板")
                                 .font(.caption)
                                 .foregroundColor(Theme.ColorToken.Text.tertiary)
                         }

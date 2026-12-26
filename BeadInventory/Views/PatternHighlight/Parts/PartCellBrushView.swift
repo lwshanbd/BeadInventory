@@ -34,7 +34,7 @@
 //          落指就擦掉的话，用户想挪一下图就毁了一片格子。
 //    擦掉  划过的格子变成「没有豆子」。原来有豆子的记成用户删掉的，核对颜色的「空」里不再列出
 //    补上  划过的格子变成选中的那个色号
-//    油漆桶  点一下，把围起来的那一片整个填成选中的色号
+//    油漆桶  点一下，把封闭的空白填满，或把连着的同色格子整片换成选中的色号
 //
 //  ## 改完就是改完了
 //
@@ -77,6 +77,7 @@ struct PartCellBrushView: View {
 
     @EnvironmentObject var inventoryManager: InventoryManager
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
     /// 一个物理像素有多少 pt。格线细到这个数以下就不是「细线」了，
     /// 而是被抗锯齿摊成的一层灰雾，见 `gridLines`。
     @Environment(\.displayScale) private var displayScale
@@ -98,7 +99,7 @@ struct PartCellBrushView: View {
     @State private var strokes: [[Change]] = []
     @State private var loaded = false
 
-    /// 「补上」用哪个色号。**可以是 nil** —— 图纸上一个色号都没认出来、而这张图纸
+    /// 「补上」和油漆桶用哪个色号。**可以是 nil** —— 图纸上一个色号都没认出来、而这张图纸
     /// 又没有「任意色」这一档时（单图纸模式），没有任何一个合法的默认值可给，
     /// 那就先让用户自己挑一个（见 `buildPalette` 末尾）。
     @State private var paintFill: PartCellFill?
@@ -142,8 +143,8 @@ struct PartCellBrushView: View {
     /// 零件那一层这次没画出来，屏幕上是上一次的样子。颗数照样在变 ——
     /// 不说的话用户会以为「数字在动、画面不动」是数字在骗人，然后对着已经空了的格子再擦一遍。
     @State private var overlayStale = false
-    /// 油漆桶点在没围起来的空白上，没填
-    @State private var bucketLeaks = false
+    /// 油漆桶点了却没填，为什么
+    @State private var bucketNote: LocalizedStringKey?
     /// 用户挑的那个色号在这张图纸的色号体系里没有对应的
     @State private var pickUnusable = false
 
@@ -184,6 +185,8 @@ struct PartCellBrushView: View {
         var touching = false
         /// 这次按下之后捏合过。捏合抬手时那根手指几乎没动，不能当成油漆桶的点按。
         var pinched = false
+        /// 这次按下之后手指挪开过。拖出去又拖回原处是在挪图，不能当成点按。
+        var wandered = false
 
         func reset() {
             changes = []
@@ -238,6 +241,15 @@ struct PartCellBrushView: View {
         // 跟着 `currentId` 走：翻页把它换掉，`load` 就会为新那一块再跑一遍
         //（`step` 已经把 `loaded` 放回 false）。
         .task(id: currentId) { await load() }
+        // 来电、下拉通知中心会打断手势，`onEnded` 不一定送达。这里结算掉，
+        // 不然回来之后每次点按都被当成捏合，油漆桶怎么点都没反应。
+        .onChange(of: scenePhase) { _, phase in
+            guard phase != .active else { return }
+            settlePinch()
+            endStroke()
+            stroke.touching = false
+            stroke.pinched = false
+        }
         .onDisappear {
             // 落盘放在这里，不放在「完成」上：下拉关掉弹窗也是关掉，
             // 那时候格子早就写回零件了，不存的话用户下次进来看到的是没改过的样子。
@@ -583,6 +595,15 @@ struct PartCellBrushView: View {
         (tool == .erase || tool == .paint) && start.x >= o.x && start.y >= o.y
     }
 
+    /// 手指挪得够远，不算点按了。没放大时挪不动图，格子又大，在同一格里滑一下仍算点按。
+    private func isWandering(_ value: DragGesture.Value, editorOrigin o: CGPoint) -> Bool {
+        guard hypot(value.translation.width, value.translation.height) >= 10 else { return false }
+        guard zoom <= 1,
+              let from = brushLocal(value.startLocation, editorOrigin: o).flatMap(cellIndex(at:)),
+              let to = brushLocal(value.location, editorOrigin: o).flatMap(cellIndex(at:)) else { return true }
+        return from != to
+    }
+
     /// 整块画布上的一点 → 它所在那一块自己的坐标。两块共用同一个 `transform`，
     /// 所以两块里同一个 (x, y) 指的就是同一块内容，减掉那一块的左上角就行
     /// （图纸那一块的左上角就是 0,0，所以原样返回）。
@@ -648,7 +669,9 @@ struct PartCellBrushView: View {
                             if !stroke.touching {
                                 stroke.touching = true
                                 stroke.pinched = pinchContentAnchor != nil
+                                stroke.wandered = false
                             }
+                            if isWandering(value, editorOrigin: editorOrigin) { stroke.wandered = true }
                             // 捏合**起来之后**别再顺手画 —— 锚点是 `MagnifyGesture.onChanged`
                             // 第一拍设上的，所以这道 guard 拦的是那之后继续送进来的拖动事件。
                             // 起来**之前**漏进来的那一两拍是下面 `rollbackStroke()` 退掉的，
@@ -675,7 +698,8 @@ struct PartCellBrushView: View {
                             }
                         }
                         .onEnded { value in
-                            let pinched = stroke.pinched
+                            let isTap = !stroke.pinched && !stroke.wandered
+                                && !isWandering(value, editorOrigin: editorOrigin)
                             stroke.touching = false
                             stroke.pinched = false
                             // 认**起点**不认落点：一笔从格子那一块划到图纸那一块，
@@ -692,9 +716,8 @@ struct PartCellBrushView: View {
                                 endStroke()
                             } else {
                                 lastPan = pan
-                                let moved = hypot(value.translation.width, value.translation.height)
-                                if tool == .bucket, !pinched, moved < 10,
-                                   let p = brushLocal(value.location, editorOrigin: editorOrigin) {
+                                if tool == .bucket, isTap,
+                                   let p = brushLocal(value.startLocation, editorOrigin: editorOrigin) {
                                     pour(at: p)
                                 }
                             }
@@ -738,8 +761,8 @@ struct PartCellBrushView: View {
             } else if pickUnusable {
                 warning("所选色号在此图纸的色号体系中没有对应项，请更换一个色号。",
                         icon: "paintpalette", isError: true)
-            } else if bucketLeaks {
-                warning("该空白区域未封闭，请先补齐边缘。", icon: "paintbrush", isError: true)
+            } else if let bucketNote {
+                warning(bucketNote, icon: "paintbrush", isError: true)
             } else if imageUnavailable {
                 warning("本次无法读取图纸上的该区域，无法对照图纸，请参照实物修改。",
                         icon: "photo.badge.exclamationmark", isError: false)
@@ -759,10 +782,10 @@ struct PartCellBrushView: View {
                 // 画布从此不画也不挪，而且没有别的路径能清它。切工具是用户
                 // 「怎么点都没反应」时最先试的动作，在这儿把这一组状态结算掉。
                 settlePinch()
-                // 离开「补上」时色号栏整条消失，「换一个色号」那句就没处换了；
+                // 切到用不着色号的工具时色号栏整条消失，「换一个色号」那句就没处换了；
                 // 而它排在告警链最前面，会一直把「这次取不到图纸上的这一块」压在下面。
                 if new != .paint && new != .bucket { pickUnusable = false }
-                bucketLeaks = false
+                bucketNote = nil
             }
 
             if tool == .paint || tool == .bucket {
@@ -837,7 +860,7 @@ struct PartCellBrushView: View {
         .foregroundStyle(isError ? Theme.ColorToken.Status.error : Theme.ColorToken.Text.secondary)
     }
 
-    /// 「补上」补的是哪个色号。列的是**识别结果里已经出现过的**颜色，按颗数从多到少 ——
+    /// 「补上」和油漆桶用的是哪个色号。列的是**识别结果里已经出现过的**颜色，按颗数从多到少 ——
     /// 大多数时候要补的就在这几个里，用户不用去四百多个色号里翻。
     ///
     /// 盖不住的是「这个色号一颗都没认出来」那一种（浅色压在浅色底上最容易整片漏）：
@@ -1093,12 +1116,27 @@ struct PartCellBrushView: View {
             return
         }
         guard let region = PartCellBucket.region(in: cells, row: hit.row, col: hit.col) else {
-            bucketLeaks = true
+            bucketNote = "该空白区域未封闭，请先补齐边缘。"
             return
         }
-        bucketLeaks = false
-        for cell in region { setCell(row: cell.row, col: cell.col, to: paintFill) }
-        guard !stroke.changes.isEmpty else { return }
+        guard cells[hit.row][hit.col] != paintFill else {
+            bucketNote = "该区域已是所选色号。"
+            return
+        }
+        bucketNote = nil
+        // 圆环里套着的小零件，在这一块里看着也是空的。填进去的话两块零件各算一遍豆子。
+        let others = part?.cellsOfOtherParts ?? []
+        // 先改局部变量再一次写回：整张图纸几万格，逐格写 @State 会卡
+        var next = cells
+        for cell in region where !others.contains(cell.row * cols + cell.col) {
+            stroke.changes.append(Change(row: cell.row, col: cell.col, old: next[cell.row][cell.col]))
+            next[cell.row][cell.col] = paintFill
+        }
+        guard !stroke.changes.isEmpty else {
+            bucketNote = "该区域属于其他零件。"
+            return
+        }
+        cells = next
         refresh()
         endStroke()
     }
@@ -1337,7 +1375,7 @@ struct PartCellBrushView: View {
         imageUnavailable = false
         writeFailed = false
         pickUnusable = false
-        bucketLeaks = false
+        bucketNote = nil
         // 倍数和平移是按上一块的行列数夹出来的（`clampPan`），留着的话
         // 新那一块进来就悬在半空，而用户以为自己点开了个空零件。
         zoom = 1

@@ -2,7 +2,7 @@
 //  PartGroupMenu.swift
 //  BeadInventory
 //
-//  多零件模式 · 给零件选分组
+//  多零件 / 分区对齐模式 · 给零件选分组
 //
 //  同一组的零件排拼豆板时摆在一起，不跟别的组同板。零件清单和「量格子」两屏共用这一个菜单。
 //
@@ -14,6 +14,8 @@ struct PartGroupMenu<Content: View>: View {
     let names: [String]
     /// 现在在哪个自定义分组里。nil = 没有
     let current: String?
+    /// 选中的里有没有在自定义分组里的。几个零件不在同一组时 `current` 是 nil，但照样能移出
+    let canClear: Bool
     let onPick: (BoardPartsGroup) -> Void
     @ViewBuilder let label: () -> Content
 
@@ -38,7 +40,7 @@ struct PartGroupMenu<Content: View>: View {
             } label: {
                 Label("新建分组", systemImage: "plus")
             }
-            if current != nil {
+            if canClear {
                 Button { onPick(.regular) } label: {
                     Label("移出分组", systemImage: "minus.circle")
                 }

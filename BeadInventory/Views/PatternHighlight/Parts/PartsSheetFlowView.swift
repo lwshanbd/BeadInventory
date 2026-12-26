@@ -75,6 +75,9 @@ struct PartsSheetFlowView: View {
     @State private var sheetBlocks: [Int: [PartsGridBlock]] = [:]
     /// 现有的零件是照哪些分区切出来的
     @State private var appliedBlocks: [Int: [PartsGridBlock]] = [:]
+    /// 每张图纸上切出来过、已经进过清单的零件。再切时靠它分清：清单里没有的那些，
+    /// 是用户删掉或合并掉的，还是这次新切的（见 `applying`）。
+    @State private var listedIds: [Int: Set<UUID>] = [:]
     /// 重切零件要先问过用户时，切好的先放在这里
     @State private var pendingCut: (page: Int, parts: [BeadPart])?
     /// 有字节但解不出图。跟「这个项目本来就没有图」是两回事，说法也不一样。
@@ -477,7 +480,7 @@ struct PartsSheetFlowView: View {
             case .confirmRecut:
                 return Alert(
                     title: Text("更新零件？"),
-                    message: Text("区域或网格已更改。继续后，受影响零件的名称、颜色及排布结果将被清除，其余零件保持不变。"),
+                    message: Text("区域或网格已更改。继续后，受影响零件的名称、分组、颜色及排布结果将被清除，其余零件保持不变。"),
                     primaryButton: .cancel(Text("取消")),
                     secondaryButton: .destructive(Text("继续")) { commitCut() }
                 )
@@ -632,6 +635,7 @@ struct PartsSheetFlowView: View {
             for (page, blocks) in (saved.appliedZones ?? saved.sheetZones ?? []).enumerated() where !blocks.isEmpty {
                 self.appliedBlocks[page] = blocks
             }
+            self.listedIds = Dictionary(grouping: saved.parts, by: \.pageIndex).mapValues { Set($0.map(\.id)) }
             let unappliedPage = zip(saved.sheetZones ?? [], saved.appliedZones ?? saved.sheetZones ?? [])
                 .enumerated().first { $0.element.0 != $0.element.1 }?.offset
 
@@ -1142,29 +1146,50 @@ struct PartsSheetFlowView: View {
     /// 这一张的区都圈好了。会丢东西的先问一句。
     private func finishZones(page: Int, cut: [BeadPart]) {
         pendingCut = (page, cut)
-        let kept = Set(cut.map(\.id))
+        let kept = Set(applying(cut, page: page).map(\.id))
         if replacesOtherMode {
             prompt = .confirmReplaceOtherMode
-        } else if parts.contains(where: { $0.pageIndex == page && !kept.contains($0.id) && ($0.hasCells || $0.customName != nil) }) {
+        } else if parts.contains(where: {
+            $0.pageIndex == page && !kept.contains($0.id)
+                && ($0.hasCells || $0.customName != nil || $0.group != .regular || $0.copyCount > 1)
+        }) {
             prompt = .confirmRecut
         } else {
             commitCut()
         }
     }
 
+    /// 切完之后这一张上该有哪些零件。
+    ///
+    /// **`cut` 里没动过的零件不能直接用。** 分区那一屏压在清单底下没销毁，手里还是进清单之前的那份，
+    /// 用户后来在清单里标的分组、改的名、判的颜色都不在里面。所以 id 还在的用清单里现在那份，
+    /// 用户在清单里删掉、合并掉的也不让它回来。
+    private func applying(_ cut: [BeadPart], page: Int) -> [BeadPart] {
+        let current = parts.filter { $0.pageIndex == page }
+        let byId = Dictionary(current.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let listed = listedIds[page] ?? []
+        // 清单被删空了还回来切，就是想重新要这些零件，不拦
+        let fresh = cut.compactMap { byId[$0.id] ?? (listed.contains($0.id) && !current.isEmpty ? nil : $0) }
+
+        let applied = appliedBlocks[page] ?? [], blocks = sheetBlocks[page] ?? []
+        let cutIds = Set(cut.map(\.id))
+        let manual = current.filter { part in
+            guard !cutIds.contains(part.id) else { return false }
+            // 没动过的区里，用户在清单里补的、拆出来的
+            if !listed.contains(part.id), applied.contains(where: { blocks.contains($0) && $0.contains(part) }) { return true }
+            // 区外面用户自己补的框不归这一屏管，留着
+            return !applied.contains { $0.contains(part) } && !blocks.contains { $0.contains(part) }
+        }
+        return fresh + manual
+    }
+
     /// 把切好的零件换进清单。没动过的区里那些零件还是原来那一份，颜色和摆放都留着。
     private func commitCut() {
         guard let (page, cut) = pendingCut else { return }
         pendingCut = nil
-        // 区外面用户自己补的框不归这一屏管，留着
-        let zones = appliedBlocks[page] ?? []
-        let cutIds = Set(cut.map(\.id))
-        let manual = parts.filter { part in
-            part.pageIndex == page && !cutIds.contains(part.id) && !zones.contains { $0.contains(part) }
-                && !(sheetBlocks[page] ?? []).contains { $0.contains(part) }
-        }
         let before = parts.map(\.id)
-        let updated = parts.filter { $0.pageIndex != page } + cut + manual
+        let updated = parts.filter { $0.pageIndex != page } + applying(cut, page: page)
+        listedIds[page, default: []].formUnion(cut.map(\.id))
         if Set(before) != Set(updated.map(\.id)) || before.isEmpty {
             parts = PartsListStepView.ordered(updated)
             let live = Set(parts.map(\.id))

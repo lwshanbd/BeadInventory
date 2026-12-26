@@ -132,7 +132,9 @@ struct PlannedProjectsView: View {
         return shortageCount(for: project, aggregates: buildPlannedParentAggregates())
     }
 
-    private func applyFilter(_ projects: [ProjectRecord], shortageMap: [UUID: Int]) -> [ProjectRecord] {
+    private func applyFilter(
+        _ projects: [ProjectRecord], shortageMap: [UUID: Int], matchedChildren: [UUID: [String]]
+    ) -> [ProjectRecord] {
         var list = projects
         switch filter {
         case .all: break
@@ -140,8 +142,9 @@ struct PlannedProjectsView: View {
         case .ready: list = list.filter { shortage(of: $0, in: shortageMap) == 0 }
         }
         if !searchQuery.isEmpty {
-            let matches = matchedChildNames()
-            list = list.filter { $0.name.localizedCaseInsensitiveContains(searchQuery) || matches[$0.id] != nil }
+            list = list.filter {
+                $0.name.localizedCaseInsensitiveContains(searchQuery) || matchedChildren[$0.id] != nil
+            }
         }
         return list
     }
@@ -183,7 +186,8 @@ struct PlannedProjectsView: View {
         let plans = plannedProjects
         let aggregates = buildPlannedParentAggregates()
         let shortageMap = buildShortageMap(for: plans, aggregates: aggregates)
-        let filtered = applyFilter(plans, shortageMap: shortageMap)
+        let matchedChildren = matchedChildNames()
+        let filtered = applyFilter(plans, shortageMap: shortageMap, matchedChildren: matchedChildren)
         // 单次扫描同时算出 readyCount / totalShortageColors，避免 values 跑两遍。
         var readyCount = 0
         var totalShortageColors = 0
@@ -192,7 +196,6 @@ struct PlannedProjectsView: View {
         }
         let needsCount = plans.count - readyCount
         let firstFilteredProjectID = filtered.first?.id
-        let matchedChildren = matchedChildNames()
 
         return NavigationStack {
             Group {
@@ -347,7 +350,13 @@ struct PlannedProjectsView: View {
                     withAnimation { sel.exit() }
                 }
             } message: {
-                Text("此操作无法撤销")
+                // 按子项目名搜出来的是父计划，删的是整个父计划，得说清楚连带删几个
+                let children = inventoryManager.projects.filter { $0.parentId.map(sel.contains) ?? false }.count
+                if children > 0 {
+                    Text("其中的 \(children) 个子项目会一并删除，此操作无法撤销")
+                } else {
+                    Text("此操作无法撤销")
+                }
             }
             .haptic(.success, trigger: lastSuccessAt)
             // 使用与统计页面相同的方式：传递 projectIds

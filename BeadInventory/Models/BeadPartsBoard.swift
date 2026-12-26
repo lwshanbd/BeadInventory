@@ -491,20 +491,22 @@ enum BoardPartsKind: Sendable, Equatable {
     case empty
     /// 只有这一组
     case only(BoardPartsGroup)
-    /// 几组混在同一块板上。来源有三条：用户自己把零件点上去的，或者板早就排好了、
-    /// 事后才有零件换了组。都是用户的东西，不能替他推翻
+    /// 这几组混在同一块板上。来源有两条：用户自己把别组零件点上去的；
+    /// 板排好之后零件才换了组。都是用户的东西，不能替他推翻
     /// （重排会清掉手动挪过的位置和已完成标记），所以只是由界面说一句，见
     /// `PartsBoardStepView.hasMixedBoard`。
-    case mixed
+    case mixed(Set<BoardPartsGroup>)
 
     /// 这块板收不收这一组的零件
     ///
-    /// **混装板照收**：它已经混了，再放一个进去用户并不多失去什么，重排一次全都回来。
+    /// **混装板照收板上已经有的那几组**：它已经混了，再放一个进去用户并不多失去什么，重排一次全都回来。
+    /// 板上没有的组不收，不然混的组越来越多。
     /// 拒收才是真的有代价 —— 那块板会从此退出「优先填入现有板」，用户看到的是凭空
     /// 多开几块板、而它明明还空着一半，屏幕上没有一个字解释得了。多一块板 = 多烫一次。
     func accepts(_ group: BoardPartsGroup) -> Bool {
         switch self {
-        case .empty, .mixed: return true
+        case .empty: return true
+        case .mixed(let own): return own.contains(group)
         case .only(let own): return own == group
         }
     }
@@ -513,9 +515,9 @@ enum BoardPartsKind: Sendable, Equatable {
 extension PartsBoard {
     /// 这块板上现在摆的是哪一组零件。`groups` 里查不到的算没分组。
     func partsKind(groups: [UUID: BoardPartsGroup]) -> BoardPartsKind {
-        guard let first = placements.first else { return .empty }
-        let group = groups[first.partId] ?? .regular
-        return placements.allSatisfy { (groups[$0.partId] ?? .regular) == group } ? .only(group) : .mixed
+        let found = Set(placements.map { groups[$0.partId] ?? .regular })
+        guard let first = found.first else { return .empty }
+        return found.count == 1 ? .only(first) : .mixed(found)
     }
 }
 
@@ -1156,7 +1158,7 @@ enum PartsBoardPacker {
     /// 它复用的是 `candidates` + `fit`，不是这条逐块板试过去的规矩。
     /// `occupancies` 跟 `boards` 一一对应，会跟着一起更新。
     ///
-    /// 每个零件只落在自己那一组的板上（`groups` + `BoardPartsKind`）。
+    /// 每个零件只落在自己那一组的板上（`groups` + `BoardPartsKind`），已经混装的板见 `accepts`。
     /// 少了这道判断，一个插件会因为第 1 块板还有空位就落在那儿，用户标的那一下等于没标。
     /// 它排在「放得下吗」前面只是为了少扫一遍（`partsKind` 过一遍 `placements` 就完了，
     /// 而 `centerFit` 找不到位置时整块板每一格都要问一遍 `canPlace`）——

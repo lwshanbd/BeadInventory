@@ -255,11 +255,14 @@ struct PartsBoardStepView: View {
     ///
     /// 自动排版不会排出这种板（见 `PartsBoardPacker.pack`），所以它的来源是用户自己
     /// 把别组的零件点到了这块板上，或者板早就排好了、事后才有零件换了组。
-    /// 后两条是常事 —— 而这时候屏幕上不会有任何变化，用户以为那个标记没生效。
+    /// 后一种是常事 —— 而这时候屏幕上不会有任何变化，用户以为那个标记没生效。
     private var hasMixedBoard: Bool {
         let groups = groups
         guard !groups.isEmpty else { return false }
-        return boards.contains { $0.partsKind(groups: groups) == .mixed }
+        return boards.contains {
+            if case .mixed = $0.partsKind(groups: groups) { return true }
+            return false
+        }
     }
 
     /// 一次拖动的现场。见 `session` 的注释。

@@ -103,7 +103,7 @@ final class PartsBoardNumberedLayoutTests: XCTestCase {
     /// 只问最后一块板排出来是 [[1, 2], [3], [4]]；改成逐块板试过去就是 [[1, 2, 4], [3]]，
     /// 第 1 块板上的 4 号比第 2 块板上的 3 号大，下面那圈断言当场报。
     ///
-    /// 这一批里没有插件：插件是单独一组排的，板接在普通件后面，跨到那一段号会往回跳
+    /// 这一批都没分组：各组是分开排的，跨到下一组号会往回跳
     /// （见 `PartsBoardPacker.numberedPack` 的文档）。这条不变量只在同一组之内成立。
     func testEachBoardHoldsOneRunOfNumbers() {
         let parts = [makePart(cols: 4, rows: 4), makePart(cols: 15, rows: 18),
@@ -184,6 +184,9 @@ final class PartsBoardNumberedLayoutTests: XCTestCase {
                                       size: size, spacing: .tight, groups: groups)
         }
         XCTAssertEqual(boards.count, 4)
-        XCTAssertFalse(boards.contains { $0.partsKind(groups: groups) == .mixed })
+        XCTAssertEqual(Set(boards.flatMap { board in Set(board.placements.map { groups[$0.partId] ?? .regular }) }).count, 4)
+        for board in boards {
+            XCTAssertEqual(Set(board.placements.map { groups[$0.partId] ?? .regular }).count, 1)
+        }
     }
 }

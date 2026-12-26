@@ -15332,12 +15332,12 @@
         }
       }
     },
-    "区域或网格已更改。继续后，受影响零件的名称、颜色及排布结果将被清除，其余零件保持不变。" : {
+    "区域或网格已更改。继续后，受影响零件的名称、分组、颜色及排布结果将被清除，其余零件保持不变。" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Areas or grids have changed. If you continue, names, colors and layouts of the affected pieces will be cleared. Other pieces stay as they are."
+            "value" : "Areas or grids have changed. If you continue, names, groups, colors and layouts of the affected pieces will be cleared. Other pieces stay as they are."
           }
         }
       }
@@ -15472,7 +15472,7 @@
         }
       }
     },
-    "排拼豆板时只与同组零件同板" : {
+    "排拼豆板时，仅与同组零件共用一块板" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -15532,12 +15532,12 @@
         }
       }
     },
-    "当前排布为 %@，投影在豆板左上角" : {
+    "豆板设为 %@，当前排布 %@ 投影在左上角" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "The current layout is %@, projected at the top left of the pegboard"
+            "value" : "Pegboard set to %1$@. The current layout, %2$@, is projected at its top left"
           }
         }
       }
@@ -15548,6 +15548,36 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Subprojects: %@"
+          }
+        }
+      }
+    },
+    "该区域属于其他零件。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This area belongs to another piece."
+          }
+        }
+      }
+    },
+    "该区域已是所选色号。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This area is already the selected color."
+          }
+        }
+      }
+    },
+    "其中的 %lld 个子项目会一并删除，此操作无法撤销" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld subprojects inside will also be deleted. This can’t be undone."
           }
         }
       }
