@@ -3101,7 +3101,7 @@ class InventoryManager: ObservableObject {
 
     func deleteProject(id: UUID) {
         // 拼图模式的原图副本跟着项目走 —— 不删就永远留下一个谁也不会再读的孤儿文件
-        PatternSourceStore.remove(for: id)
+        PatternSourceStore.removeAll(for: id)
         if let index = projects.firstIndex(where: { $0.id == id }) {
             let project = projects[index]
 
@@ -4022,8 +4022,8 @@ class InventoryManager: ObservableObject {
 
         // 原图副本跟着项目走（同 deleteProject）。漏掉这一句，删掉的每个计划都会在
         // Application Support 里留一个谁也不会再读的大文件 —— 实测删 3 个计划留下 49 MB。
-        PatternSourceStore.remove(for: projectId)
-        for child in children { PatternSourceStore.remove(for: child.id) }
+        PatternSourceStore.removeAll(for: projectId)
+        for child in children { PatternSourceStore.removeAll(for: child.id) }
 
         // 如果是父项目，也删除子项目
         if !children.isEmpty {
