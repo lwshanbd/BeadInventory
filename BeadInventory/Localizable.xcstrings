@@ -581,6 +581,66 @@
         }
       }
     },
+    "组装图" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Assembly Diagram"
+          }
+        }
+      }
+    },
+    "添加组装图" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Add Assembly Diagram"
+          }
+        }
+      }
+    },
+    "全屏查看" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "View Full Screen"
+          }
+        }
+      }
+    },
+    "删除组装图？" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Delete assembly diagram?"
+          }
+        }
+      }
+    },
+    "组装图保存失败，请检查设备存储空间后重试。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The assembly diagram couldn't be saved. Check your device storage and try again."
+          }
+        }
+      }
+    },
+    "组装图删除失败，请稍后重试。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The assembly diagram couldn't be deleted. Try again later."
+          }
+        }
+      }
+    },
     "已组装 %lld/%lld" : {
       "localizations" : {
         "en" : {

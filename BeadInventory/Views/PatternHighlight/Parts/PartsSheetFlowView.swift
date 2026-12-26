@@ -325,6 +325,7 @@ struct PartsSheetFlowView: View {
                             boards: boards,
                             assembled: tracked($assembled),
                             colorSystem: project.colorSystem,
+                            projectId: project.id,
                             onPersist: { persist() },
                             onFinish: { markFinished() },
                             isFinished: finishedAt != nil,

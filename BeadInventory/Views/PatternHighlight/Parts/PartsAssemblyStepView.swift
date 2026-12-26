@@ -17,8 +17,12 @@
 //  粘好的勾掉，图纸上那块跟着蒙白打勾。几十个零件要粘好几个晚上，
 //  下次进来得一眼看出还剩哪些（存在 `BeadPartsSheet.assembledPartIds`）。
 //
+//  零件之间怎么拼到一起，图纸上看不出来，得看画手另发的组装图。用户可以传一张，
+//  摆在图纸旁边对照（`AssemblyReferencePane`）。
+//
 
 import SwiftUI
+import PhotosUI
 
 struct PartsAssemblyStepView: View {
     /// 只读：组装这一步不改零件本身
@@ -27,6 +31,7 @@ struct PartsAssemblyStepView: View {
     let boards: [PartsBoard]
     @Binding var assembled: Set<UUID>
     let colorSystem: ColorSystem
+    let projectId: UUID
     /// 勾一下就存。粘了一晚上，切出去回个消息被系统杀掉，勾过的不能丢。
     let onPersist: () -> Void
     let onFinish: () -> Void
@@ -50,6 +55,29 @@ struct PartsAssemblyStepView: View {
     /// 跟板上看到的正好左右相反。跟着人走不跟着图纸，同一个人的习惯不会换。
     @AppStorage("assemblyBoardMirrored") private var mirrored = true
 
+    /// 组装图。文件在 `PatternSourceStore`，这里是缩到能放心上屏的那一份。
+    @State private var reference: UIImage?
+    /// 查过本机有没有组装图了。没查完不摆「添加」，免得有图的项目进来先闪一下
+    @State private var referenceChecked = false
+    @AppStorage("assemblyReferenceVisible") private var referenceVisible = true
+    @State private var referencePickerShown = false
+    @State private var referenceItem: PhotosPickerItem?
+    @State private var referenceLoading = false
+    @State private var confirmDeleteReference = false
+    @State private var referenceError: ReferenceError?
+
+    private enum ReferenceError: Error, Identifiable {
+        case unreadable, saveFailed, deleteFailed
+        var id: Self { self }
+        var message: LocalizedStringKey {
+            switch self {
+            case .unreadable: return "无法读取此图，请更换一张。"
+            case .saveFailed: return "组装图保存失败，请检查设备存储空间后重试。"
+            case .deleteFailed: return "组装图删除失败，请稍后重试。"
+            }
+        }
+    }
+
     @State private var zoom: CGFloat = 1
     @State private var lastZoom: CGFloat = 1
     @State private var pan: CGSize = .zero
@@ -68,10 +96,27 @@ struct PartsAssemblyStepView: View {
                     .foregroundColor(Theme.ColorToken.Text.secondary)
                     .padding(.vertical, Theme.Spacing.xs)
             }
-            sheetCanvas
+            workArea
             Divider()
             bottomCard
         }
+        .photosPicker(isPresented: $referencePickerShown, selection: $referenceItem,
+                      matching: .images, preferredItemEncoding: .current)
+        .onChange(of: referenceItem) { _, item in
+            guard let item else { return }
+            referenceItem = nil
+            Task { await saveReference(item) }
+        }
+        .alert("删除组装图？", isPresented: $confirmDeleteReference) {
+            Button("取消", role: .cancel) {}
+            Button("删除", role: .destructive) { deleteReference() }
+        }
+        .background {
+            Color.clear.alert(item: $referenceError) { error in
+                Alert(title: Text(error.message))
+            }
+        }
+        .task { await loadReference() }
         .navigationTitle("组装")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -95,12 +140,119 @@ struct PartsAssemblyStepView: View {
         }
         .onChange(of: page) { _, _ in
             selection = nil
-            zoom = 1; lastZoom = 1
-            pan = .zero; lastPan = .zero
+            resetZoom()
         }
+        // 图纸那一栏变窄 / 变宽了，原来的平移量对不上新的大小
+        .onChange(of: showsReference) { _, _ in resetZoom() }
         .task { colorCache = makeColorCache() }
         // 带上图的尺寸：再次进来时先用的是低清图，高清的稍后才换上来，换了要重裁
         .task(id: "\(page)|\(pages[page]?.image.size ?? .zero)") { await loadPageImage() }
+    }
+
+    // MARK: - 组装图
+
+    private var showsReference: Bool { reference != nil && referenceVisible }
+
+    /// 图纸，加上摆在旁边的组装图。
+    ///
+    /// 默认左右各一半。手机竖着拿、组装图又是横的时候改成上下摆：
+    /// 左右摆的话一张横图只剩窄窄一条，上下摆能占满屏幕宽。
+    private var workArea: some View {
+        GeometryReader { geo in
+            let imageSize = reference?.size ?? .zero
+            let isWideImage = imageSize.width > imageSize.height * 1.2
+            let stacked = geo.size.width < 600 && isWideImage
+            // AnyLayout：换排法、收起组装图时图纸还是同一个 view，不会重建
+            let layout = stacked ? AnyLayout(VStackLayout(spacing: 1)) : AnyLayout(HStackLayout(spacing: 1))
+            layout {
+                sheetCanvas
+                if showsReference, let reference {
+                    AssemblyReferencePane(
+                        image: reference,
+                        onReplace: { referencePickerShown = true },
+                        onDelete: { confirmDeleteReference = true },
+                        onCollapse: { referenceVisible = false }
+                    )
+                    .frame(width: stacked ? nil : geo.size.width / 2,
+                           height: stacked ? geo.size.height / 2 : nil)
+                }
+            }
+            .background(Theme.ColorToken.Surface.strong, ignoresSafeAreaEdges: [])
+        }
+        // 导航栏底下透出来的是这一层。两栏各铺各的话，导航栏会左右两个颜色
+        .background(Theme.ColorToken.Surface.subtle)
+    }
+
+    /// 没摆出组装图时的入口：没传过就去选图，收起来了就再摆出来。
+    /// 放在底部卡片里，不浮在图纸上：图纸铺满时会盖住角上的零件。
+    @ViewBuilder
+    private var referenceButton: some View {
+        if referenceLoading {
+            ProgressView()
+        } else if referenceChecked, !showsReference {
+            Button {
+                if reference == nil { referencePickerShown = true } else { referenceVisible = true }
+            } label: {
+                Label(reference == nil ? "添加组装图" : "组装图",
+                      systemImage: reference == nil ? "photo.badge.plus" : "photo")
+            }
+            .font(.subheadline)
+            .buttonStyle(.bordered)
+        }
+    }
+
+    /// 上屏用的那一份。组装图上的字和箭头很小，留够放大的余地，又不至于把几千万像素整张解开
+    private nonisolated static func decodeReference(_ data: Data) -> UIImage? {
+        ImageDownsampler.downsampleToUIImage(data, maxPixelSize: 4096)
+    }
+
+    private func loadReference() async {
+        guard !referenceChecked else { return }
+        let id = projectId
+        let loaded = await Task.detached(priority: .userInitiated) { () -> (found: Bool, image: UIImage?) in
+            guard let data = PatternSourceStore.assemblyData(for: id) else { return (false, nil) }
+            return (true, Self.decodeReference(data))
+        }.value
+        guard !Task.isCancelled else { return }
+        reference = loaded.image
+        referenceChecked = true
+        if loaded.found, loaded.image == nil { referenceError = .unreadable }
+    }
+
+    private func saveReference(_ item: PhotosPickerItem) async {
+        referenceLoading = true
+        defer { referenceLoading = false }
+        guard let data = try? await item.loadTransferable(type: Data.self) else {
+            referenceError = .unreadable
+            return
+        }
+        let id = projectId
+        let result = await Task.detached(priority: .userInitiated) { () -> Result<UIImage, ReferenceError> in
+            // 先确认打得开再存，不然会拿一张坏图盖掉原来那张
+            guard let image = Self.decodeReference(data) else { return .failure(.unreadable) }
+            return PatternSourceStore.saveAssembly(data, for: id) ? .success(image) : .failure(.saveFailed)
+        }.value
+        switch result {
+        case .success(let image):
+            reference = image
+            referenceVisible = true
+        case .failure(let error):
+            referenceError = error
+        }
+    }
+
+    private func deleteReference() {
+        if PatternSourceStore.removeAssembly(for: projectId) {
+            reference = nil
+        } else {
+            // 等确认弹窗收完再弹，理由同「拼完了」
+            DispatchQueue.main.async { referenceError = .deleteFailed }
+        }
+    }
+
+    private func resetZoom() {
+        zoom = 1; lastZoom = 1
+        pan = .zero; lastPan = .zero
     }
 
     // MARK: - 图纸
@@ -256,8 +408,12 @@ struct PartsAssemblyStepView: View {
     private var summary: some View {
         let done = parts.filter { assembled.contains($0.id) }.count
         return VStack(alignment: .leading, spacing: Theme.Spacing.xs) {
-            Text("已组装 \(done)/\(parts.count)")
-                .font(.headline.monospacedDigit())
+            HStack {
+                Text("已组装 \(done)/\(parts.count)")
+                    .font(.headline.monospacedDigit())
+                Spacer()
+                referenceButton
+            }
             Text("点按图纸上的零件查看它在哪块板上")
                 .font(.subheadline)
                 .foregroundColor(Theme.ColorToken.Text.secondary)

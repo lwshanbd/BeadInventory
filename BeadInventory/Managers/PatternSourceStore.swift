@@ -52,6 +52,12 @@
 //  封面只对应第 0 张，所以第 1 张起没有「退回压缩图」这条路：原图没了，那几张上的零件就没图可看。
 //
 
+//  ## 组装图也放在这里
+//
+//  组装那一屏用户自己传的对照图（`<id>.assembly.img`），跟原图一样只留在本机。
+//  它不是图纸：不算进页数和占用大小，删原图时也不动它，只跟着项目一起删。
+//
+
 import Foundation
 import UIKit
 
@@ -251,6 +257,61 @@ enum PatternSourceStore {
             try? FileManager.default.removeItem(at: url)
             page += 1
         }
+    }
+
+    // MARK: - 组装图
+
+    private static func assemblyURL(for projectId: UUID) -> URL? {
+        directory?.appendingPathComponent("\(projectId.uuidString).assembly.img", isDirectory: false)
+    }
+
+    static func assemblyData(for projectId: UUID) -> Data? {
+        guard let url = assemblyURL(for: projectId),
+              FileManager.default.fileExists(atPath: url.path) else { return nil }
+        return try? Data(contentsOf: url)
+    }
+
+    /// - Returns: 有没有真的写进去。没写进去时原来那张还在。
+    static func saveAssembly(_ data: Data, for projectId: UUID) -> Bool {
+        guard let url = assemblyURL(for: projectId) else { return false }
+        do {
+            try data.write(to: url, options: .atomic)
+            var marked = url
+            var values = URLResourceValues()
+            values.isExcludedFromBackup = true
+            try? marked.setResourceValues(values)
+            return true
+        } catch {
+            AppLogger.shared.error("PatternSource", "save_assembly_failed", metadata: [
+                "projectId": projectId.uuidString, "error": "\(error)"
+            ])
+            return false
+        }
+    }
+
+    /// - Returns: 删完之后确实没有了。本来就没有也算。
+    @discardableResult
+    static func removeAssembly(for projectId: UUID) -> Bool {
+        guard let url = assemblyURL(for: projectId) else { return false }
+        do {
+            try FileManager.default.removeItem(at: url)
+            return true
+        } catch CocoaError.fileNoSuchFile {
+            return true
+        } catch {
+            AppLogger.shared.error("PatternSource", "remove_assembly_failed", metadata: [
+                "projectId": projectId.uuidString, "error": "\(error)"
+            ])
+            return false
+        }
+    }
+
+    // MARK: - 删除
+
+    /// 项目被删时调用：原图、追加的几张、组装图全部删掉。
+    static func removeAll(for projectId: UUID) {
+        remove(for: projectId)
+        removeAssembly(for: projectId)
     }
 
     /// 删掉某个项目的原图。三种情形会走到：用户在零件清单页点「拼好了」
