@@ -129,6 +129,8 @@ SwiftData  HistoryManager  AIServiceManager
 - 分区对齐：图纸分成一个或几个区，同一个区的零件画在同一张网格上，每个区只对一次格子。区由用户圈（画手怎么分区猜不准，不要改成自动），
   对准之后按连通区切零件（`PartsSheetGrid`），不走 `PartsDetector`。跟多零件共用 `PartsSheetFlowView`（`alignsSheet`）和存档那一列，
   用 `BeadPartsSheet.isSheetAligned` 区分。改它的时候不要动多零件模式的步骤。
+- 排板分组：零件可以标成插件或自定义分组（`BeadPart.group`，改它只走 `setGroup`），自动排版时不同组不同板。
+  跟「分区对齐」里的分区是两回事，界面上一个叫「分组」一个叫「分区」，不要混用。
 - 入口有四个：工作台拼图页、识别结果「开始拼」、计划详情、记录详情。
   全部走 `PatternModeLauncher.swift` 里的 `.patternModeLauncher(_:)`，不要在页面里另挂一套 `fullScreenCover`。
 - **扣减和拼图是两件独立的事**：计划 / 记录只按扣没扣来分；拼图进度单独算，两边的项目都能进拼图模式。

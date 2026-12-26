@@ -45,6 +45,13 @@ struct BeadBoardSize: Hashable, Sendable, Identifiable {
     var id: String { "\(cols)x\(rows)" }
     var label: String { "\(cols) × \(rows)" }
 
+    /// 按这个尺寸排的东西投到一块 `cols` × `rows` 的豆板上：比豆板小、又放得进去时返回自己，
+    /// 一样大或者放不下返回 nil。
+    func inset(cols: Int, rows: Int) -> BeadBoardSize? {
+        guard self.cols <= cols, self.rows <= rows, self.cols < cols || self.rows < rows else { return nil }
+        return self
+    }
+
     static let presets: [BeadBoardSize] = [
         BeadBoardSize(cols: 50, rows: 50),
         BeadBoardSize(cols: 52, rows: 52),
@@ -453,54 +460,64 @@ enum PartCopyEdit {
     }
 }
 
-// MARK: - 一块板上摆的是哪一类零件
+// MARK: - 一块板上摆的是哪一组零件
 
-/// 插件要跟别的零件分开摆（见 `BeadPart.isConnector`），所以自动排版之前得先知道
-/// 「这块板现在归谁」。
+/// 排拼豆板时零件算哪一组。不同组的零件不摆在同一块板上（见 `PartsBoardPacker.pack`）。
+enum BoardPartsGroup: Hashable, Sendable {
+    /// 没分组的
+    case regular
+    /// 插件（见 `BeadPart.isConnector`）
+    case connector
+    /// 用户自己起名的分组（见 `BeadPart.boardGroup`）
+    case custom(String)
+
+    /// 这批零件用到的自定义分组，按第一次出现的次序
+    static func customNames(in parts: [BeadPart]) -> [String] {
+        var names: [String] = []
+        for part in parts {
+            if case .custom(let name) = part.group, !names.contains(name) { names.append(name) }
+        }
+        return names
+    }
+}
+
+/// 不同组的零件要分开摆，所以自动排版之前得先知道「这块板现在归谁」。
 ///
 /// **不给 `PartsBoard` 存这么一个字段**：板上摆的东西一直在变（放上去、拿下来、
 /// 整块清空、重排），存字段就得在每一处改动之后记得同步它，漏一处就是一块
 /// 标着「插件板」、上面却躺着普通零件的板。从摆放现算的结论不会过期。
 enum BoardPartsKind: Sendable, Equatable {
-    /// 还什么都没摆，两类都能上
+    /// 还什么都没摆，哪组都能上
     case empty
-    case regular
-    case connectors
-    /// 两类混在同一块板上。来源有三条：用户自己把零件点上去的，或者板早就排好了、
-    /// 事后才有零件被标成插件、或者被取消标记。三种都是用户的东西，不能替他推翻
+    /// 只有这一组
+    case only(BoardPartsGroup)
+    /// 这几组混在同一块板上。来源有两条：用户自己把别组零件点上去的；
+    /// 板排好之后零件才换了组。都是用户的东西，不能替他推翻
     /// （重排会清掉手动挪过的位置和已完成标记），所以只是由界面说一句，见
     /// `PartsBoardStepView.hasMixedBoard`。
-    case mixed
+    case mixed(Set<BoardPartsGroup>)
 
-    /// 这块板收不收这个零件
+    /// 这块板收不收这一组的零件
     ///
-    /// **混装板照收**：它已经混了，再放一个进去用户并不多失去什么，重排一次全都回来。
+    /// **混装板照收板上已经有的那几组**：它已经混了，再放一个进去用户并不多失去什么，重排一次全都回来。
+    /// 板上没有的组不收，不然混的组越来越多。
     /// 拒收才是真的有代价 —— 那块板会从此退出「优先填入现有板」，用户看到的是凭空
     /// 多开几块板、而它明明还空着一半，屏幕上没有一个字解释得了。多一块板 = 多烫一次。
-    func accepts(connector: Bool) -> Bool {
+    func accepts(_ group: BoardPartsGroup) -> Bool {
         switch self {
-        case .empty, .mixed: return true
-        case .regular: return !connector
-        case .connectors: return connector
+        case .empty: return true
+        case .mixed(let own): return own.contains(group)
+        case .only(let own): return own == group
         }
     }
 }
 
 extension PartsBoard {
-    /// 这块板上现在摆的是哪一类零件。`connectorIds` 是被标成插件的那些零件。
-    func partsKind(connectorIds: Set<UUID>) -> BoardPartsKind {
-        var hasConnector = false
-        var hasRegular = false
-        for placement in placements {
-            if connectorIds.contains(placement.partId) {
-                hasConnector = true
-            } else {
-                hasRegular = true
-            }
-            if hasConnector, hasRegular { return .mixed }
-        }
-        if hasConnector { return .connectors }
-        return hasRegular ? .regular : .empty
+    /// 这块板上现在摆的是哪一组零件。`groups` 里查不到的算没分组。
+    func partsKind(groups: [UUID: BoardPartsGroup]) -> BoardPartsKind {
+        let found = Set(placements.map { groups[$0.partId] ?? .regular })
+        guard let first = found.first else { return .empty }
+        return found.count == 1 ? .only(first) : .mixed(found)
     }
 }
 
@@ -898,7 +915,7 @@ enum PartsBoardRepair {
 ///
 /// 下面这几段说的是默认那一档（`BoardLayout.compact`，板子用得最少）。用户可以改成
 /// 按零件编号排，那条路不排序、不比板数、也不用 `centerFit`，见 `numberedPack`。
-/// 两条路共用的行为保证有三件：插件单独占板、排完整体居中、合法性一律问 `canPlace`。
+/// 两条路共用的行为保证有三件：各组零件分开占板、排完整体居中、合法性一律问 `canPlace`。
 /// 找位置那一套也是共用的（`candidates` + `fit`），差别只在 `Strategy`：按编号排
 /// 固定走 `.topLeft`，省板那一档两种扫法各跑一遍。
 ///
@@ -915,9 +932,10 @@ enum PartsBoardRepair {
 /// 留多宽（`BoardSpacing`）由调用方给，这里不挑也不猜：它是用户选的，
 /// 而且必须跟拖动校验用的是同一档，否则自动排出来的样子一拖就变成非法的。
 enum PartsBoardPacker {
-    /// 被标成插件的那些零件。自动排版的几处都拿它把两类零件分开摆。
-    static func connectorIds(in parts: [BeadPart]) -> Set<UUID> {
-        Set(parts.filter(\.isConnectorPart).map(\.id))
+    /// 每个零件算哪一组，没分组的不列。自动排版的几处都拿它把各组零件分开摆。
+    static func groups(in parts: [BeadPart]) -> [UUID: BoardPartsGroup] {
+        Dictionary(parts.filter { $0.group != .regular }.map { ($0.id, $0.group) },
+                   uniquingKeysWith: { first, _ in first })
     }
 
     /// 要往板上摆的一份零件。
@@ -1140,7 +1158,7 @@ enum PartsBoardPacker {
     /// 它复用的是 `candidates` + `fit`，不是这条逐块板试过去的规矩。
     /// `occupancies` 跟 `boards` 一一对应，会跟着一起更新。
     ///
-    /// 插件只落在插件板上、别的零件只落在别的板上（`connectorIds` + `BoardPartsKind`）。
+    /// 每个零件只落在自己那一组的板上（`groups` + `BoardPartsKind`），已经混装的板见 `accepts`。
     /// 少了这道判断，一个插件会因为第 1 块板还有空位就落在那儿，用户标的那一下等于没标。
     /// 它排在「放得下吗」前面只是为了少扫一遍（`partsKind` 过一遍 `placements` 就完了，
     /// 而 `centerFit` 找不到位置时整块板每一格都要问一遍 `canPlace`）——
@@ -1156,15 +1174,14 @@ enum PartsBoardPacker {
         occupancies: inout [BoardOccupancy],
         size: BeadBoardSize,
         spacing: BoardSpacing,
-        connectorIds: Set<UUID>,
+        groups: [UUID: BoardPartsGroup],
         strategy: Strategy = .center
     ) -> Int? {
         let options = candidates(for: part, mirrored: mirrored, footprint: footprint)
-        let isConnector = connectorIds.contains(part.id)
+        let group = groups[part.id] ?? .regular
 
         for index in boards.indices {
-            guard boards[index].partsKind(connectorIds: connectorIds).accepts(connector: isConnector)
-            else { continue }
+            guard boards[index].partsKind(groups: groups).accepts(group) else { continue }
             guard let hit = fit(options, in: occupancies[index], strategy: strategy) else { continue }
             boards[index].placements.append(PartPlacement(
                 partId: part.id, col: hit.col, row: hit.row,
@@ -1201,14 +1218,14 @@ enum PartsBoardPacker {
     /// 那一份时整团本来就贴在角上，**那一步是把零件搬到中间的唯一一步** ——
     /// 删了它，多块板的情况直接退回这一版要修的那个问题。
     ///
-    /// **插件跟别的零件不共用一块板**，所以它们是两个各自独立的装箱问题，各排各的、
+    /// **不同组的零件不共用一块板**，所以每组是一个独立的装箱问题，各排各的、
     /// 各自挑更省板的那一趟。合成一趟只比一次总板数是不行的：普通件那组适合居中排、
     /// 插件那组适合从角上排时，两种「全用同一种扫法」的方案都不是最省的，白多一块板。
     ///
-    /// 普通件的板排在前面：用户是从第 1 块板开始拼的，先拿到手的该是成品主体，
-    /// 而不是一板插件。
+    /// 板的次序：没分组的、自定义分组（按在清单里第一次出现的次序）、插件。
+    /// 用户是从第 1 块板开始拼的，先拿到手的该是成品主体，而不是一板插件。
     ///
-    /// 挑扫法、比板数那几段只对省板那一档成立；分插件板、普通件的板排在前面，
+    /// 挑扫法、比板数那几段只对省板那一档成立；按组分板、板的次序，
     /// 两条路一样（分组在 `packGroup` 之前）。按编号排走的是 `numberedPack`。
     /// 排的是「份」不是零件（见 `Piece`）：`unplaced` 里一个零件没摆下几份就出现几次。
     static func pack(
@@ -1218,19 +1235,23 @@ enum PartsBoardPacker {
         // 刻意不给默认值：漏传一个默认档，用户选的排法就悄悄不生效，而屏幕上一个字都不会提。
         layout: BoardLayout
     ) -> (boards: [PartsBoard], unplaced: [UUID]) {
-        let regular = packGroup(pieces.filter { !$0.part.isConnectorPart },
-                                size: size, spacing: spacing, layout: layout)
-        let connectors = packGroup(pieces.filter(\.part.isConnectorPart),
+        let customs = BoardPartsGroup.customNames(in: pieces.map(\.part)).map(BoardPartsGroup.custom)
+        var result: (boards: [PartsBoard], unplaced: [UUID]) = ([], [])
+        for group in [.regular] + customs + [.connector] {
+            let packed = packGroup(pieces.filter { $0.part.group == group },
                                    size: size, spacing: spacing, layout: layout)
-        return (regular.boards + connectors.boards, regular.unplaced + connectors.unplaced)
+            result.boards += packed.boards
+            result.unplaced += packed.unplaced
+        }
+        return result
     }
 
-    /// 把**同一类**零件（要么全是插件，要么全不是）铺到板上，排完每块板整体挪到中间。
+    /// 把**同一组**零件铺到板上，排完每块板整体挪到中间。
     /// 省板那一档两种扫法各跑一遍、谁开的板少用谁；按编号排走 `numberedPack`，
     /// 不比板数也不排序 —— 它换来的正是板数。
     ///
-    /// 下面这句只管省板那一支：组内全同类，所以 `placeOne` 那道分板判断在这条路上恒真
-    /// —— 传 `connectorIds` 只为签名对得上，真正靠它挡住混装的是 `fillRemaining` 那条路。
+    /// 下面这句只管省板那一支：全是同一组，所以 `placeOne` 那道分板判断在这条路上恒真
+    /// —— 传 `groups` 只为签名对得上，真正靠它挡住混装的是 `fillRemaining` 那条路。
     private static func packGroup(
         _ pieces: [Piece],
         size: BeadBoardSize,
@@ -1246,16 +1267,16 @@ enum PartsBoardPacker {
             return byNumber
         }
         let items = ordered(pieces: pieces)
-        let connectors = connectorIds(in: parts)
+        let groups = groups(in: parts)
         var result = pack(items, size: size, spacing: spacing,
-                          connectorIds: connectors, strategy: .center)
+                          groups: groups, strategy: .center)
         // 只有一块板（或者一块都排不出来）已经不可能更少，不必再跑一遍。
         // 比的只是板数：`unplaced` 跟扫法无关 —— 一个零件进 `unplaced` 的唯一条件是
         // 连**一块空板**都放不下，而空板上两种扫法的成败判据是同一个（那两道 `usable`），
         // 所以两趟的 `unplaced` 必然一样多，拿它当第二关键字是白写。
         if result.boards.count > 1 {
             let fromCorner = pack(items, size: size, spacing: spacing,
-                                  connectorIds: connectors, strategy: .topLeft)
+                                  groups: groups, strategy: .topLeft)
             if fromCorner.boards.count < result.boards.count { result = fromCorner }
         }
         for index in result.boards.indices {
@@ -1268,7 +1289,7 @@ enum PartsBoardPacker {
         _ items: [(piece: Piece, footprint: PartFootprint)],
         size: BeadBoardSize,
         spacing: BoardSpacing,
-        connectorIds: Set<UUID>,
+        groups: [UUID: BoardPartsGroup],
         strategy: Strategy
     ) -> (boards: [PartsBoard], unplaced: [UUID]) {
         var boards: [PartsBoard] = []
@@ -1278,7 +1299,7 @@ enum PartsBoardPacker {
         for item in items {
             if placeOne(item.piece.part, mirrored: item.piece.mirrored, footprint: item.footprint,
                         into: &boards, occupancies: &occupancies, size: size, spacing: spacing,
-                        connectorIds: connectorIds, strategy: strategy) == nil {
+                        groups: groups, strategy: strategy) == nil {
                 unplaced.append(item.piece.part.id)
             }
         }
@@ -1297,10 +1318,8 @@ enum PartsBoardPacker {
     /// 第几十号，不用把每块板都扫一遍。一旦开了新板就再也不回头看前面的板，段与段
     /// 因此不会咬在一起 —— 前一块板上的号一定都比后一块板上的小。
     ///
-    /// **这条只在同一组零件之内成立。** `pack` 会先把插件和普通件拆成两组各排各的，
-    /// 再把插件板接在普通件的板后面（理由见 `pack`）。所以这批零件里只要有插件，
-    /// 跨到插件板那一段，号就会往回跳。要改成全局按号排下来，得先重新定义插件板
-    /// 摆在哪儿，不是这个函数能决定的事。
+    /// **这条只在同一组零件之内成立。** `pack` 先按组拆开各排各的，再把板一组接一组
+    /// 连起来（理由见 `pack`）。所以只要分了组，跨到下一组那一段，号就会往回跳。
     ///
     /// **板内不保证严格从 1 数下来。** 位置是从左上角逐行扫第一个放得下的地方
     /// （`Strategy.topLeft`），所以小零件会插进前面剩下的缝里，大体上仍是从左上往右下
@@ -1310,7 +1329,7 @@ enum PartsBoardPacker {
     /// 50 × 50 要 21 块；改成逐个往缝里塞之后是 4 块和 16 块。多一块板 = 多烫一次，
     /// 这个代价比号在板内跳一下大得多。
     ///
-    /// 摆出来的号不保证连号：插件是单独一组排的（见 `pack`），传进来的也可能只是
+    /// 摆出来的号不保证连号：各组是分开排的（见 `pack`），传进来的也可能只是
     /// 用户勾中的那几个。所以界面上说的是「按零件编号」，不是「从 1 号数到 N」。
     ///
     /// ## 朝向和判定

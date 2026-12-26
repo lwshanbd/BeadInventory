@@ -42,6 +42,7 @@
 		B7A1E0C14F0A4E1D9C2A0107 /* BoardCanvas.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7A1E0C14F0A4E1D9C2A0108 /* BoardCanvas.swift */; };
 		B7A1E0C14F0A4E1D9C2A0B07 /* BoardSizeSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7A1E0C14F0A4E1D9C2A0B08 /* BoardSizeSheet.swift */; };
 		B7A1E0C14F0A4E1D9C2A0407 /* PartOriginalSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7A1E0C14F0A4E1D9C2A0408 /* PartOriginalSheet.swift */; };
+		C17A8827C9D740EC9FF81FA4 /* PartGroupMenu.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1E08048EA0954C58B8F20847 /* PartGroupMenu.swift */; };
 		B7A1E0C14F0A4E1D9C2A0507 /* PartCellBrushView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7A1E0C14F0A4E1D9C2A0508 /* PartCellBrushView.swift */; };
 		B7A1E0C14F0A4E1D9C2A0307 /* BoardExternalDisplay.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7A1E0C14F0A4E1D9C2A0308 /* BoardExternalDisplay.swift */; };
 		B7A1E0C14F0A4E1D9C2A0607 /* BoardProjector.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7A1E0C14F0A4E1D9C2A0608 /* BoardProjector.swift */; };
@@ -207,6 +208,7 @@
 		B7A1E0C14F0A4E1D9C2A0108 /* BoardCanvas.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = BoardCanvas.swift; path = BeadInventory/Views/PatternHighlight/Parts/BoardCanvas.swift; sourceTree = SOURCE_ROOT; };
 		B7A1E0C14F0A4E1D9C2A0B08 /* BoardSizeSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = BoardSizeSheet.swift; path = BeadInventory/Views/PatternHighlight/Parts/BoardSizeSheet.swift; sourceTree = SOURCE_ROOT; };
 		B7A1E0C14F0A4E1D9C2A0408 /* PartOriginalSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PartOriginalSheet.swift; path = BeadInventory/Views/PatternHighlight/Parts/PartOriginalSheet.swift; sourceTree = SOURCE_ROOT; };
+		1E08048EA0954C58B8F20847 /* PartGroupMenu.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PartGroupMenu.swift; path = BeadInventory/Views/PatternHighlight/Parts/PartGroupMenu.swift; sourceTree = SOURCE_ROOT; };
 		B7A1E0C14F0A4E1D9C2A0508 /* PartCellBrushView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PartCellBrushView.swift; path = BeadInventory/Views/PatternHighlight/Parts/PartCellBrushView.swift; sourceTree = SOURCE_ROOT; };
 		B7A1E0C14F0A4E1D9C2A0308 /* BoardExternalDisplay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = BoardExternalDisplay.swift; path = BeadInventory/Views/PatternHighlight/Parts/BoardExternalDisplay.swift; sourceTree = SOURCE_ROOT; };
 		B7A1E0C14F0A4E1D9C2A0608 /* BoardProjector.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = BoardProjector.swift; path = BeadInventory/Views/PatternHighlight/Parts/BoardProjector.swift; sourceTree = SOURCE_ROOT; };
@@ -406,6 +408,7 @@
 				B7A1E0C14F0A4E1D9C2A1F02 /* AssemblyReferencePane.swift */,
 				B7A1E0C14F0A4E1D9C2A0108 /* BoardCanvas.swift */,
 				B7A1E0C14F0A4E1D9C2A0408 /* PartOriginalSheet.swift */,
+				1E08048EA0954C58B8F20847 /* PartGroupMenu.swift */,
 				B7A1E0C14F0A4E1D9C2A0B08 /* BoardSizeSheet.swift */,
 				B7A1E0C14F0A4E1D9C2A0508 /* PartCellBrushView.swift */,
 				B7A1E0C14F0A4E1D9C2A0308 /* BoardExternalDisplay.swift */,
@@ -866,6 +869,7 @@
 				B7A1E0C14F0A4E1D9C2A1F01 /* AssemblyReferencePane.swift in Sources */,
 				B7A1E0C14F0A4E1D9C2A0107 /* BoardCanvas.swift in Sources */,
 				B7A1E0C14F0A4E1D9C2A0407 /* PartOriginalSheet.swift in Sources */,
+				C17A8827C9D740EC9FF81FA4 /* PartGroupMenu.swift in Sources */,
 				B7A1E0C14F0A4E1D9C2A0B07 /* BoardSizeSheet.swift in Sources */,
 				B7A1E0C14F0A4E1D9C2A0507 /* PartCellBrushView.swift in Sources */,
 				B7A1E0C14F0A4E1D9C2A0307 /* BoardExternalDisplay.swift in Sources */,

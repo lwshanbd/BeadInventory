@@ -132,17 +132,36 @@ struct PlannedProjectsView: View {
         return shortageCount(for: project, aggregates: buildPlannedParentAggregates())
     }
 
-    private func applyFilter(_ projects: [ProjectRecord], shortageMap: [UUID: Int]) -> [ProjectRecord] {
+    private func applyFilter(
+        _ projects: [ProjectRecord], shortageMap: [UUID: Int], matchedChildren: [UUID: [String]]
+    ) -> [ProjectRecord] {
         var list = projects
         switch filter {
         case .all: break
         case .needsBeads: list = list.filter { shortage(of: $0, in: shortageMap) > 0 }
         case .ready: list = list.filter { shortage(of: $0, in: shortageMap) == 0 }
         }
-        if !searchText.isEmpty {
-            list = list.filter { $0.name.localizedCaseInsensitiveContains(searchText) }
+        if !searchQuery.isEmpty {
+            list = list.filter {
+                $0.name.localizedCaseInsensitiveContains(searchQuery) || matchedChildren[$0.id] != nil
+            }
         }
         return list
+    }
+
+    private var searchQuery: String { searchText.trimmingCharacters(in: .whitespaces) }
+
+    /// 名字对得上搜索词的子计划，按父计划归好。列表里只有父计划那一张卡片，
+    /// 所以搜到子计划时显示它的父计划，并在卡片上写出搜到的是哪几个。
+    private func matchedChildNames() -> [UUID: [String]] {
+        guard !searchQuery.isEmpty else { return [:] }
+        var map: [UUID: [String]] = [:]
+        for project in inventoryManager.projects where project.isPlanned {
+            guard let parentId = project.parentId,
+                  project.name.localizedCaseInsensitiveContains(searchQuery) else { continue }
+            map[parentId, default: []].append(project.name)
+        }
+        return map
     }
 
     /// 给定一组计划项目（含 parent / 子项目混合）汇总总颗数。
@@ -167,7 +186,8 @@ struct PlannedProjectsView: View {
         let plans = plannedProjects
         let aggregates = buildPlannedParentAggregates()
         let shortageMap = buildShortageMap(for: plans, aggregates: aggregates)
-        let filtered = applyFilter(plans, shortageMap: shortageMap)
+        let matchedChildren = matchedChildNames()
+        let filtered = applyFilter(plans, shortageMap: shortageMap, matchedChildren: matchedChildren)
         // 单次扫描同时算出 readyCount / totalShortageColors，避免 values 跑两遍。
         var readyCount = 0
         var totalShortageColors = 0
@@ -208,6 +228,7 @@ struct PlannedProjectsView: View {
                                     project: project,
                                     shortageMap: shortageMap,
                                     aggregates: aggregates,
+                                    matchedChildren: matchedChildren[project.id] ?? [],
                                     isFirst: project.id == firstFilteredProjectID
                                 )
                             }
@@ -329,7 +350,13 @@ struct PlannedProjectsView: View {
                     withAnimation { sel.exit() }
                 }
             } message: {
-                Text("此操作无法撤销")
+                // 按子项目名搜出来的是父计划，删的是整个父计划，得说清楚连带删几个
+                let children = inventoryManager.projects.filter { $0.parentId.map(sel.contains) ?? false }.count
+                if children > 0 {
+                    Text("其中的 \(children) 个子项目会一并删除，此操作无法撤销")
+                } else {
+                    Text("此操作无法撤销")
+                }
             }
             .haptic(.success, trigger: lastSuccessAt)
             // 使用与统计页面相同的方式：传递 projectIds
@@ -503,6 +530,7 @@ struct PlannedProjectsView: View {
         project: ProjectRecord,
         shortageMap: [UUID: Int],
         aggregates: [UUID: PlannedParentAggregate],
+        matchedChildren: [String],
         isFirst: Bool
     ) -> some View {
         let isSelected = sel.contains(project.id)
@@ -524,6 +552,7 @@ struct PlannedProjectsView: View {
                         shortageColors: short,
                         isSelected: isSelected,
                         selectionActive: true,
+                        matchedChildren: matchedChildren,
                         isParent: isParent,
                         totalBeads: cardTotalBeads,
                         colorCount: cardColorCount
@@ -540,6 +569,7 @@ struct PlannedProjectsView: View {
                         shortageColors: short,
                         isSelected: false,
                         selectionActive: false,
+                        matchedChildren: matchedChildren,
                         isParent: isParent,
                         totalBeads: cardTotalBeads,
                         colorCount: cardColorCount
@@ -585,6 +615,8 @@ private struct PlanCard: View {
     let shortageColors: Int
     let isSelected: Bool
     let selectionActive: Bool
+    /// 搜索时名字对得上的子计划
+    let matchedChildren: [String]
     // isParent / totalBeads / colorCount 由 planList 从 body 级聚合字典注入（跟 shortageColors
     // 一样），卡片自己不再调 plannedAggregated*——那是每卡两次全表 filter 的 O(N×M) 热点。
     // 故意不持有 inventoryManager：卡片不做任何计算，防止后续改动悄悄退回每卡重算模式。
@@ -620,6 +652,13 @@ private struct PlanCard: View {
                     }
 
                     Spacer(minLength: 0)
+                }
+
+                if !matchedChildren.isEmpty {
+                    Text("子项目：\(matchedChildren.joined(separator: "、"))")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Theme.ColorToken.Text.secondary)
+                        .lineLimit(1)
                 }
 
                 HStack(alignment: .firstTextBaseline, spacing: 8) {

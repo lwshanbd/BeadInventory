@@ -101,11 +101,17 @@ struct ProjectorCanvasRenderer {
     }
 
     var boardOutlinePath: Path? {
-        let cols = mapping.boardCols, rows = mapping.boardRows
-        guard let tl = mapping.point(col: 0, row: 0),
-              let tr = mapping.point(col: CGFloat(cols), row: 0),
-              let br = mapping.point(col: CGFloat(cols), row: CGFloat(rows)),
-              let bl = mapping.point(col: 0, row: CGFloat(rows)) else { return nil }
+        mapping.outline(cols: mapping.boardCols, rows: mapping.boardRows)
+    }
+}
+
+extension ProjectorMapping {
+    /// 从豆板左上角算起、`cols` × `rows` 那一块的边框
+    func outline(cols: Int, rows: Int) -> Path? {
+        guard let tl = point(col: 0, row: 0),
+              let tr = point(col: CGFloat(cols), row: 0),
+              let br = point(col: CGFloat(cols), row: CGFloat(rows)),
+              let bl = point(col: 0, row: CGFloat(rows)) else { return nil }
         var path = Path()
         path.move(to: tl)
         path.addLine(to: tr)
@@ -224,6 +230,9 @@ struct ProjectorHighlightPaint {
 struct ProjectorCalibrationMarks: View {
     let mapping: ProjectorMapping
     let activeCorner: ProjectorCorner
+    /// 排布比豆板小时，它在豆板左上角占多大。画一圈虚线，让人看清东西会落在哪一块。
+    /// 只在校准时画：拼的时候多一条亮线，会被当成格线数进去。
+    var inset: BeadBoardSize?
 
     /// 角标和对齐记号每边往里缩多少（单位：格）。两处必须一致 ——
     /// 用户是拿它们互相比着看「哪块偏了」的，大小不一样就没法比。
@@ -257,6 +266,11 @@ struct ProjectorCalibrationMarks: View {
                 border.addLine(to: br); border.addLine(to: bl)
                 border.closeSubpath()
                 context.stroke(border, with: .color(.white.opacity(0.6)), lineWidth: 1)
+            }
+
+            if let inset, let outline = mapping.outline(cols: inset.cols, rows: inset.rows) {
+                context.stroke(outline, with: .color(.white.opacity(0.9)),
+                               style: StrokeStyle(lineWidth: 2, dash: [10, 8]))
             }
 
             drawAlignmentMarks(in: context)

@@ -245,21 +245,24 @@ struct PartsBoardStepView: View {
         boardSpacing ?? preferredSpacing
     }
 
-    /// 被标成插件的那些零件（在「量格子」那屏标的）。判板子归哪一类认它；
-    /// 零件条上那个角标不走这里，直接读 `part.isConnectorPart`。
+    /// 每个零件算哪一组（在零件清单、「量格子」两屏标的）。判板子归哪一组认它；
+    /// 零件条上那个角标不走这里，直接读 `part.group`。
     /// 现算不缓存 —— 零件最多几十个，而缓存要跟着 `parts` 的每一次改动同步，
     /// 漏一次就是一块标错类的板。
-    private var connectorIds: Set<UUID> { PartsBoardPacker.connectorIds(in: parts) }
+    private var groups: [UUID: BoardPartsGroup] { PartsBoardPacker.groups(in: parts) }
 
-    /// 有板子上插件和别的零件混着摆。
+    /// 有板子上几组零件混着摆。
     ///
     /// 自动排版不会排出这种板（见 `PartsBoardPacker.pack`），所以它的来源是用户自己
-    /// 把插件点到了这块板上，或者板早就排好了、事后才有零件被标成插件或者取消标记。
-    /// 后两条是常事 —— 而这时候屏幕上不会有任何变化，用户以为那个标记没生效。
+    /// 把别组的零件点到了这块板上，或者板早就排好了、事后才有零件换了组。
+    /// 后一种是常事 —— 而这时候屏幕上不会有任何变化，用户以为那个标记没生效。
     private var hasMixedBoard: Bool {
-        let connectors = connectorIds
-        guard !connectors.isEmpty else { return false }
-        return boards.contains { $0.partsKind(connectorIds: connectors) == .mixed }
+        let groups = groups
+        guard !groups.isEmpty else { return false }
+        return boards.contains {
+            if case .mixed = $0.partsKind(groups: groups) { return true }
+            return false
+        }
     }
 
     /// 一次拖动的现场。见 `session` 的注释。
@@ -557,12 +560,12 @@ struct PartsBoardStepView: View {
                     .padding(.horizontal, Theme.Spacing.lg)
             }
 
-            // 插件的标记是在三屏之前按的，而板子这边只有「多出来一块板」这一个变化 ——
-            // 不说一句的话，用户看到的是自己标了插件、板子却没分开。
+            // 分组是在三屏之前标的，而板子这边只有「多出来一块板」这一个变化 ——
+            // 不说一句的话，用户看到的是自己标了分组、板子却没分开。
             if hasMixedBoard {
                 // 说「重新选一次板子尺寸」不说「全部重新排列为」：那是菜单里的分组标题，
                 // 底下挂的是一排尺寸，照着找按钮的人找不到。
-                Text("插件与其它零件摆在同一块板上。在右上角菜单里重新选一次板子尺寸，可让插件单独成板。")
+                Text("不同分组的零件摆在同一块板上。在右上角菜单里重新选一次板子尺寸，可让各分组单独成板。")
                     .font(.caption)
                     .foregroundColor(Theme.ColorToken.Text.tertiary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -614,20 +617,21 @@ struct PartsBoardStepView: View {
         .fixedSize()
     }
 
-    /// 板头那一行摘要。插件板要在最前面点出来 —— 拼这块板时手上抓的是另一批豆子，
-    /// 而板号和格数说不出这件事。
+    /// 板头那一行摘要。插件板、分组的板要在最前面点出来 —— 板号和格数说不出这件事。
     private func boardSummary(_ board: PartsBoard) -> String {
         let base = String(localized:
             "\(board.size.label) · 摆了 \(board.placements.count) 个零件 · \(beadCount(of: board)) 颗豆子")
-        guard board.partsKind(connectorIds: connectorIds) == .connectors else { return base }
-        return String(localized: "插件板 · \(base)")
+        switch board.partsKind(groups: groups) {
+        case .only(.connector): return String(localized: "插件板 · \(base)")
+        case .only(.custom(let name)): return "\(name) · \(base)"
+        default: return base
+        }
     }
 
     private func boardChip(index: Int, board: PartsBoard) -> some View {
         let isSelected = index == boardIndex
-        // 插件板在这一排里要认得出来：用户拼到这块板时手上换的是另一批豆子，
-        // 而板号本身说不出这件事。
-        let isConnectorBoard = board.partsKind(connectorIds: connectorIds) == .connectors
+        // 插件板、分组的板在这一排里要认得出来，板号本身说不出这件事。
+        let kind = board.partsKind(groups: groups)
         return HStack(spacing: 4) {
             Text("板 \(index + 1)")
             // 拼完的板在这一排里一眼能挑出来：几块板轮着拼，回来时要知道哪块已经收工了。
@@ -636,9 +640,15 @@ struct PartsBoardStepView: View {
                     .font(.caption)
                     .foregroundColor(Theme.ColorToken.Status.success)
             }
-            if isConnectorBoard {
+            if kind == .only(.connector) {
                 Image(systemName: "puzzlepiece.extension.fill")
                     .font(.caption2)
+                    .foregroundColor(Theme.ColorToken.Morandi.mauve)
+            }
+            if case .only(.custom(let name)) = kind {
+                // 名字是用户起的，太长就截短，别把后面的板号挤出屏幕
+                Text(name.count > 8 ? "\(name.prefix(8))…" : name)
+                    .font(.caption)
                     .foregroundColor(Theme.ColorToken.Morandi.mauve)
             }
         }
@@ -1282,10 +1292,10 @@ struct PartsBoardStepView: View {
                 // 用户才知道刚放上去的是哪一个。
                 orderBadge(part.id, size: 9)
                     .padding(3)
-                // 条里也要认得出插件：点一下就落到当前这块板上（见 `place`），
-                // 而那块板多半不是插件板。要不要放是用户的事，但他得看得见自己在放什么。
-                if part.isConnectorPart {
-                    Image(systemName: "puzzlepiece.extension.fill")
+                // 条里也要认得出插件和分了组的：点一下就落到当前这块板上（见 `place`），
+                // 而那块板多半不是它那一组的。要不要放是用户的事，但他得看得见自己在放什么。
+                if part.group != .regular {
+                    Image(systemName: part.isConnectorPart ? "puzzlepiece.extension.fill" : "tag.fill")
                         .font(.system(size: 10, weight: .bold))
                         .foregroundColor(Theme.ColorToken.Morandi.mauve)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
@@ -2048,15 +2058,15 @@ struct PartsBoardStepView: View {
         var occupancies = boards.map { PartsBoardPacker.occupancy(of: $0, parts: parts, spacing: used) }
         var added = 0
         // 认的是**全部**零件而不是待摆的那几个：板上归谁是由板上已经摆着的东西决定的。
-        let connectors = PartsBoardPacker.connectorIds(in: parts)
+        let groups = PartsBoardPacker.groups(in: parts)
 
-        // 摆放规矩（先大后小、先原方向后转 90°、先塞现有板再开新板、插件不跟别的零件同板）
-        // 全在 packer 里。只有一条跟 `pack` 不一样：那边普通件先排、插件后排，
-        // 所以插件板落在最后；这里是两类混着按大小来的，插件板不一定排在后面。
+        // 摆放规矩（先大后小、先原方向后转 90°、先塞现有板再开新板、不同组不同板）
+        // 全在 packer 里。只有一条跟 `pack` 不一样：那边一组一组排，插件板落在最后；
+        // 这里是各组混着按大小来的，板的次序不一定。
         for item in PartsBoardPacker.ordered(pieces: remainingPieces(of: unplaced)) {
             if PartsBoardPacker.placeOne(item.piece.part, mirrored: item.piece.mirrored, footprint: item.footprint, into: &boards,
                                          occupancies: &occupancies, size: size, spacing: used,
-                                         connectorIds: connectors) != nil {
+                                         groups: groups) != nil {
                 added += 1
             }
         }

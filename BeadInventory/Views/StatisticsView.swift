@@ -1246,8 +1246,10 @@ struct ProjectHistoryView: View {
                 .padding(.horizontal)
                 .padding(.vertical, 8)
 
-                // 多选模式底部工具栏
-                if isSelectMode && !selectedProjects.isEmpty {
+                // 多选工具栏。**一进多选就摆出来，没选东西时置灰**：等选了第一个才出现的话，
+                // 列表会往下跳将近一行，用户接着点第二个，点到的还是第一个，又给取消了。
+                if isSelectMode {
+                    let hasSelection = !selectedProjects.isEmpty
                     HStack(spacing: 12) {
                         // 合并按钮（需要至少2个项目）
                         Button {
@@ -1283,10 +1285,11 @@ struct ProjectHistoryView: View {
                             }
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 12)
-                            .background(Theme.ColorToken.Fill.info)
-                            .foregroundColor(.white)
+                            .background(hasSelection ? Theme.ColorToken.Fill.info : Theme.ColorToken.Border.default)
+                            .foregroundColor(hasSelection ? .white : .secondary)
                             .cornerRadius(Theme.Radius.md)
                         }
+                        .disabled(!hasSelection)
 
                         // 退回按钮（中性可逆动作，使用 info 蓝而非 warning 黄）
                         Button {
@@ -1300,10 +1303,11 @@ struct ProjectHistoryView: View {
                             }
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 12)
-                            .background(Theme.ColorToken.Fill.info)
-                            .foregroundColor(.white)
+                            .background(hasSelection ? Theme.ColorToken.Fill.info : Theme.ColorToken.Border.default)
+                            .foregroundColor(hasSelection ? .white : .secondary)
                             .cornerRadius(Theme.Radius.md)
                         }
+                        .disabled(!hasSelection)
                     }
                     .padding(.horizontal)
                     .padding(.bottom, 8)
@@ -1453,8 +1457,8 @@ struct ProjectHistoryView: View {
                             }
                         }
 
-                        // 子项目
-                        if isParent && isExpanded {
+                        // 子项目。多选时收起来：合并只认顶级项目，子项目选不了，点上去会进详情
+                        if isParent && isExpanded && !isSelectMode {
                             let children: [ProjectRecord] = {
                                 guard let selectedBrandId else { return [] }
                                 return matchingExecutedChildren(of: project.id, brandId: selectedBrandId)
