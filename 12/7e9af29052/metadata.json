@@ -1,0 +1,38 @@
+{
+  "cli_version": "0.7.7",
+  "checkpoint_id": "127e9af29052",
+  "strategy": "manual-commit",
+  "branch": "claude/web-pattern-import",
+  "checkpoints_count": 6,
+  "files_touched": [
+    "BeadInventory.xcodeproj/project.pbxproj",
+    "BeadInventory/Localizable.xcstrings",
+    "BeadInventory/Managers/BackupArchive.swift",
+    "BeadInventory/Managers/PatternJSONImporter.swift",
+    "BeadInventory/Models/BeadPartsSheet.swift",
+    "BeadInventory/Views/PatternHighlight/Parts/PartsAssemblyStepView.swift",
+    "BeadInventory/Views/PatternHighlight/Parts/PartsBoardStepView.swift",
+    "BeadInventory/Views/PatternHighlight/Parts/PartsColorReviewStepView.swift",
+    "BeadInventory/Views/PatternHighlight/Parts/PartsSheetFlowView.swift",
+    "BeadInventory/Views/PatternHighlight/PatternJSONImportButton.swift",
+    "BeadInventory/Views/WorkshopView.swift",
+    "BeadInventoryTests/PatternJSONImporterTests.swift",
+    "BeadInventoryTests/WebPatternBackupTests.swift",
+    "CLAUDE.md"
+  ],
+  "sessions": [
+    {
+      "metadata": "/12/7e9af29052/0/metadata.json",
+      "transcript": "/12/7e9af29052/0/full.jsonl",
+      "content_hash": "/12/7e9af29052/0/content_hash.txt",
+      "prompt": "/12/7e9af29052/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 150,
+    "cache_creation_tokens": 441982,
+    "cache_read_tokens": 22030155,
+    "output_tokens": 101227,
+    "api_call_count": 67
+  }
+}
