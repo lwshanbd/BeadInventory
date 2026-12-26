@@ -254,6 +254,10 @@ struct BeadPart: Identifiable, Codable, Equatable, Sendable {
     /// nil = 多零件模式的零件，或者还没补上、一颗豆子都没认出来的。**Optional 是为了老数据**（理由同 `gridConfirmed`）。
     var beadMask: [String]?
 
+    /// 这个零件在立体作品里的位置，给 3D 视图用。只有网站导入的零件有，见 `PartSpace`。
+    /// **Optional 是为了老数据**（理由同 `gridConfirmed`）。
+    var space: PartSpace?
+
     static let maskBead: Character = "1"
     static let maskBlank: Character = "0"
     /// 是豆子，但属于框里的另一个零件
@@ -391,6 +395,20 @@ struct BeadPart: Identifiable, Codable, Equatable, Sendable {
     }
 }
 
+// MARK: - 立体位置
+
+/// 零件的第 (row, col) 格在立体作品里的位置是 `origin + right * col + down * row`。
+/// 坐标沿用网站模型的 `[x, y, z]`：z 朝上，y 小的一侧是正面。
+struct PartSpace: Codable, Equatable, Sendable {
+    var origin: [Int]
+    var right: [Int]
+    var down: [Int]
+    /// 拉开间距时往哪个方向挪
+    var push: [Int]
+    /// 从里往外数第几层，拉开时挪 `push * level * 间距`。插件夹在两层之间，所以不一定是整数。
+    var level: Double
+}
+
 // MARK: - 图纸调色板
 
 /// 从图纸上聚出来的一种颜色，以及用户认定它代表什么。
@@ -513,6 +531,10 @@ struct BeadPartsSheet: Codable, Equatable, Sendable {
     /// 现有零件是照哪些分区切出来的。只有改了分区、还没重切就存盘时才有，nil = 跟 `sheetZones` 一样。
     /// 不分开记的话，下次打开会以为新圈进来的地方已经切过了。
     var appliedZones: [[PartsGridBlock]]?
+    /// 从网站下载这份图纸的人的 QQ 号，画水印用（见 `PatternWatermark`）。
+    /// 有值就是网站图纸：备份里只留豆子用量，不留图纸（见 `BackupArchiveWriter`）。
+    /// nil = 用户自己扫描的图纸。Optional 也是为了老数据（理由见 `boards`）。
+    var ownerQQ: String?
     var lastUpdatedAt: Date
 
     init(

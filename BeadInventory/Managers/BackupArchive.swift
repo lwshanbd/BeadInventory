@@ -108,6 +108,9 @@ struct ArchivedProject: Codable {
     var patternFinishedAt: Date? = nil
     /// 这份归档写的时候已经有拼完时间这一列。旧归档没有这个键，解出来是 nil。
     var hasPatternFinishedAt: Bool? = nil
+    /// 网站下载的图纸。备份里只有名字、豆子用量这些，没有图纸内容，恢复后要拼得回网站重新下载。
+    /// 归档会被拿来转发，图纸跟着出去就等于二次传播。旧归档没有这个键，解出来是 nil。
+    var isWebPattern: Bool? = nil
 }
 
 struct ArchivedBeadUsage: Codable {
@@ -317,7 +320,11 @@ enum BackupArchiveWriter {
             // 转写成"用户删了图"，造成永久数据丢失。
             let blobs = try await imageLoader.blobs(for: project.id)
 
-            if let data = blobs.thumbnail {
+            // 网站图纸：封面、列表小图、网格、零件都是图纸内容，一样都不写。成品照是用户自己拍的，照留。
+            let isWebPattern = Self.isWebPattern(blobs.partsSheetData)
+            if isWebPattern { archived.isWebPattern = true }
+
+            if !isWebPattern, let data = blobs.thumbnail {
                 archived.thumbnail = try writeBlob(data, name: "\(project.id.uuidString).thumbnail",
                                                    in: blobsURL, root: partialURL)
             }
@@ -325,20 +332,20 @@ enum BackupArchiveWriter {
                 archived.finishedImage = try writeBlob(data, name: "\(project.id.uuidString).finished",
                                                        in: blobsURL, root: partialURL)
             }
-            if let data = blobs.displayThumbnail {
+            if !isWebPattern, let data = blobs.displayThumbnail {
                 archived.displayThumbnail = try writeBlob(data, name: "\(project.id.uuidString).display",
                                                           in: blobsURL, root: partialURL)
             }
             // patternGrid：旧 JSON 格式一直漏着，恢复后用户的网格标定会丢。
             // 这里直接搬原始 JSON 字节，不做解码再编码 —— 原来用 `try?` 编码，
             // 编码失败会静默丢掉网格，同样是"失败被转写成没有"。
-            if let gridData = blobs.patternGridData {
+            if !isWebPattern, let gridData = blobs.patternGridData {
                 archived.patternGrid = try writeBlob(gridData, name: "\(project.id.uuidString).grid",
                                                      in: blobsURL, root: partialURL)
             }
             // partsSheet：同样搬原始字节，不解码再编码 —— 快照可能是别的设备用更新的版本
             // 写的，解码会把本版本不认识的字段悄悄抹掉，解码失败还会整份丢弃。
-            if let partsData = blobs.partsSheetData {
+            if !isWebPattern, let partsData = blobs.partsSheetData {
                 archived.partsSheet = try writeBlob(partsData, name: "\(project.id.uuidString).parts",
                                                     in: blobsURL, root: partialURL)
             }
@@ -494,6 +501,14 @@ enum BackupArchiveWriter {
         }
         return entries.filter { $0.pathExtension == directoryExtension }
             .sorted { $0.lastPathComponent > $1.lastPathComponent }
+    }
+
+    /// 这份零件数据是不是网站图纸（见 `BeadPartsSheet.ownerQQ`）。只解这一个字段：
+    /// 别的设备用更新的版本写的数据，整份解可能解不开，那时会被当成普通图纸写进归档。
+    private static func isWebPattern(_ partsSheetData: Data?) -> Bool {
+        struct Owner: Decodable { let ownerQQ: String? }
+        guard let partsSheetData else { return false }
+        return (try? JSONDecoder().decode(Owner.self, from: partsSheetData))?.ownerQQ != nil
     }
 
     /// 写一个二进制条目并返回其引用(含 sha256)。
@@ -1103,6 +1118,9 @@ extension BackupArchiveReader {
                 throw RestoreError.blobReadFailed(projectID: p.id, underlying: "\(error)")
             }
 
+            // 网站图纸的归档里没有图纸，这不表示用户清掉了它。这台设备上要是还有，就原样留着。
+            let keepsPattern = p.isWebPattern == true
+
             // 单条调用 —— 见方法注释里关于 OOM 形状的说明。
             //
             // `refreshMetadata: false`：那个刷新会起一个全表扫描，每条都刷的话
@@ -1110,18 +1128,18 @@ extension BackupArchiveReader {
             // 所有 row 重取图）。循环结束后统一刷一次，见下方。
             let result = manager.restoreProjectBlobsFromBackup([(
                 id: p.id,
-                thumbnail: thumbnail,
+                thumbnail: keepsPattern ? manager.fetchProjectThumbnailData(for: p.id) : thumbnail,
                 finishedImage: finished,
                 patternGridData: gridData,
                 // 本格式**总是**如实表达 patternGrid 的有无：
                 // 有则写、没有则显式清空。旧 JSON 格式压根没这个字段，只能 provided=false
                 // （不动 store 旧值），那是兼容妥协，不是本格式该继承的行为。
-                patternGridProvided: true,
+                patternGridProvided: !keepsPattern,
                 partsSheetData: partsData,
                 // 与 patternGrid 同理：本格式总是如实表达有无，所以恒为 true。
-                partsSheetProvided: true,
+                partsSheetProvided: !keepsPattern,
                 displayThumbnail: display,
-                displayThumbnailProvided: true,
+                displayThumbnailProvided: !keepsPattern,
                 // 旧归档没写这一项，拼完时间在它的网格 / 零件数据里（上面已经整份写回）。
                 // 这时把项目那一列清掉，概况才会去读恢复回来的老值（见 ProjectImageLoader.patternWork(for:)）；
                 // 不清的话，库里现有的拼完状态会压过备份里的。

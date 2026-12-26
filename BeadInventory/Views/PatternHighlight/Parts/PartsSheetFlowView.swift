@@ -124,6 +124,8 @@ struct PartsSheetFlowView: View {
     @State private var legendUsage: [BeadUsage]?
     /// 上次把计划用量换成格子颗数时的颗数，见 `BeadPartsSheet.syncedCellCounts`。
     @State private var syncedCellCounts: [String: Int]?
+    /// 网站图纸的下载者，见 `BeadPartsSheet.ownerQQ`。存进度时必须原样写回，丢了水印就没了。
+    @State private var ownerQQ: String?
     /// 组装模式里勾掉的零件，见 `BeadPartsSheet.assembledPartIds`
     @State private var assembled: Set<UUID> = []
     /// 用户点「拼完了」的时间，打开时从项目上读（见 `PatternFinishLoader`）。只管按钮显示哪个，不存进零件数据。
@@ -391,6 +393,7 @@ struct PartsSheetFlowView: View {
                                 onGroupRecolored: { from, to in recolorPalette(from: from, to: to) }
                             )
                             .environmentObject(inventoryManager)
+                            .patternWatermark()
                             // 重对过格子的那一块回来时是空的，进这一屏先把它补判上。
                             .task { await classifyMissingParts() }
                         case .board, .assembly:
@@ -408,6 +411,8 @@ struct PartsSheetFlowView: View {
                 .ignoresSafeArea(.keyboard)
             }
         }
+        // 放在最外层，推进去的页面和弹出来的 sheet 都读得到
+        .environment(\.patternOwnerQQ, ownerQQ)
         // **盖在整个 NavigationStack 上，不是盖在根视图上。** 判色是从「底色和任意色」
         // 那一屏按下去的，而那一屏是被 push 上来的 —— 转圈要是挂在根视图上，就整个被压在
         // 底下看不见：用户按完判色屏幕上什么都没发生，几十秒里他只能反复按。
@@ -573,7 +578,10 @@ struct PartsSheetFlowView: View {
         // 那是「我根本没法读你的数据」—— 最不该被当成「这个项目本来就没做过」的情况。
         let loaded = await loader?.partsSheet(for: id) ?? .unreadable
         var legacyFinishedAt: Date?
-        if case .loaded(let sheet) = loaded { legacyFinishedAt = sheet.finishedAt }
+        if case .loaded(let sheet) = loaded {
+            legacyFinishedAt = sheet.finishedAt
+            ownerQQ = sheet.ownerQQ
+        }
         let finish = await PatternFinishLoader.load(id, mode: .parts, ownLegacy: legacyFinishedAt, using: inventoryManager)
         guard !Task.isCancelled else { return }
         self.finishedAt = finish.finishedAt
@@ -1692,6 +1700,7 @@ struct PartsSheetFlowView: View {
         let liveAssembled = parts.map(\.id).filter(assembled.contains)
         sheet.assembledPartIds = liveAssembled.isEmpty ? nil : liveAssembled
         sheet.finishedAt = legacyFinishedAtToKeep
+        sheet.ownerQQ = ownerQQ
         if alignsSheet {
             let zones = rois.indices.map { sheetBlocks[$0] ?? [] }, applied = rois.indices.map { appliedBlocks[$0] ?? [] }
             sheet.sheetZones = zones

@@ -439,6 +439,7 @@ struct PartsColorReviewStepView: View {
                 }
             )
             .environmentObject(inventoryManager)
+            .patternWatermark()
         }
         .sheet(isPresented: $showingInspectPicker, onDismiss: {
             // 等这一屏真的关掉了再开对照屏，理由同 `pendingBrushId`
@@ -492,6 +493,7 @@ struct PartsColorReviewStepView: View {
                     onPrevious: stepAction(from: part.id, by: -1),
                     onNext: stepAction(from: part.id, by: 1)
                 )
+                .patternWatermark()
             }
         }
         // 别处（流程容器）给某一块补判过之后，铺出来的那片格子必须跟着刷新。

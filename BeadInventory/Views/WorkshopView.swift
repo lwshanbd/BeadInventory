@@ -50,6 +50,9 @@ struct WorkshopView: View {
             // 两页都常驻，用 opacity 切：识别页切走再切回来，选好的图和识别结果不能丢。
             ZStack {
                 PatternBoardView()
+                    #if DEBUG
+                    .overlay(alignment: .bottomTrailing) { PatternJSONImportButton().padding(18) }
+                    #endif
                     .opacity(page == .puzzle ? 1 : 0)
                     .allowsHitTesting(page == .puzzle)
                     .accessibilityHidden(page != .puzzle)

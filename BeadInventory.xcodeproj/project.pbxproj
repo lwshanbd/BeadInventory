@@ -38,6 +38,10 @@
 		B7A1E0C14F0A4E1D9C2A0003 /* PartsBaseColorStepView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7A1E0C14F0A4E1D9C2A0004 /* PartsBaseColorStepView.swift */; };
 		B7A1E0C14F0A4E1D9C2A0007 /* PartsBoardStepView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7A1E0C14F0A4E1D9C2A0008 /* PartsBoardStepView.swift */; };
 		B7A1E0C14F0A4E1D9C2A0F01 /* PartsAssemblyStepView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7A1E0C14F0A4E1D9C2A0F02 /* PartsAssemblyStepView.swift */; };
+		B7A1E0C14F0A4E1D9C2A2001 /* PatternJSONImporter.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7A1E0C14F0A4E1D9C2A2002 /* PatternJSONImporter.swift */; };
+		B7A1E0C14F0A4E1D9C2A2005 /* PatternWatermark.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7A1E0C14F0A4E1D9C2A2006 /* PatternWatermark.swift */; };
+		B7A1E0C14F0A4E1D9C2A2007 /* PartsSpaceView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7A1E0C14F0A4E1D9C2A2008 /* PartsSpaceView.swift */; };
+		B7A1E0C14F0A4E1D9C2A2003 /* PatternJSONImportButton.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7A1E0C14F0A4E1D9C2A2004 /* PatternJSONImportButton.swift */; };
 		B7A1E0C14F0A4E1D9C2A1F01 /* AssemblyReferencePane.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7A1E0C14F0A4E1D9C2A1F02 /* AssemblyReferencePane.swift */; };
 		B7A1E0C14F0A4E1D9C2A0107 /* BoardCanvas.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7A1E0C14F0A4E1D9C2A0108 /* BoardCanvas.swift */; };
 		B7A1E0C14F0A4E1D9C2A0B07 /* BoardSizeSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7A1E0C14F0A4E1D9C2A0B08 /* BoardSizeSheet.swift */; };
@@ -204,6 +208,10 @@
 		B7A1E0C14F0A4E1D9C2A0004 /* PartsBaseColorStepView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PartsBaseColorStepView.swift; path = BeadInventory/Views/PatternHighlight/Parts/PartsBaseColorStepView.swift; sourceTree = SOURCE_ROOT; };
 		B7A1E0C14F0A4E1D9C2A0008 /* PartsBoardStepView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PartsBoardStepView.swift; path = BeadInventory/Views/PatternHighlight/Parts/PartsBoardStepView.swift; sourceTree = SOURCE_ROOT; };
 		B7A1E0C14F0A4E1D9C2A0F02 /* PartsAssemblyStepView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PartsAssemblyStepView.swift; path = BeadInventory/Views/PatternHighlight/Parts/PartsAssemblyStepView.swift; sourceTree = SOURCE_ROOT; };
+		B7A1E0C14F0A4E1D9C2A2002 /* PatternJSONImporter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PatternJSONImporter.swift; path = BeadInventory/Managers/PatternJSONImporter.swift; sourceTree = SOURCE_ROOT; };
+		B7A1E0C14F0A4E1D9C2A2006 /* PatternWatermark.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PatternWatermark.swift; path = BeadInventory/Views/PatternHighlight/PatternWatermark.swift; sourceTree = SOURCE_ROOT; };
+		B7A1E0C14F0A4E1D9C2A2008 /* PartsSpaceView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PartsSpaceView.swift; path = BeadInventory/Views/PatternHighlight/Parts/PartsSpaceView.swift; sourceTree = SOURCE_ROOT; };
+		B7A1E0C14F0A4E1D9C2A2004 /* PatternJSONImportButton.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PatternJSONImportButton.swift; path = BeadInventory/Views/PatternHighlight/PatternJSONImportButton.swift; sourceTree = SOURCE_ROOT; };
 		B7A1E0C14F0A4E1D9C2A1F02 /* AssemblyReferencePane.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AssemblyReferencePane.swift; path = BeadInventory/Views/PatternHighlight/Parts/AssemblyReferencePane.swift; sourceTree = SOURCE_ROOT; };
 		B7A1E0C14F0A4E1D9C2A0108 /* BoardCanvas.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = BoardCanvas.swift; path = BeadInventory/Views/PatternHighlight/Parts/BoardCanvas.swift; sourceTree = SOURCE_ROOT; };
 		B7A1E0C14F0A4E1D9C2A0B08 /* BoardSizeSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = BoardSizeSheet.swift; path = BeadInventory/Views/PatternHighlight/Parts/BoardSizeSheet.swift; sourceTree = SOURCE_ROOT; };
@@ -419,6 +427,9 @@
 				B7A1E0C14F0A4E1D9C2A0608 /* BoardProjector.swift */,
 				B7A1E0C14F0A4E1D9C2A0002 /* PatternSourceBanner.swift */,
 				385001092FB3A70D00F5DDE2 /* PatternHighlightOverlay.swift */,
+				B7A1E0C14F0A4E1D9C2A2006 /* PatternWatermark.swift */,
+				B7A1E0C14F0A4E1D9C2A2008 /* PartsSpaceView.swift */,
+				B7A1E0C14F0A4E1D9C2A2004 /* PatternJSONImportButton.swift */,
 				3850010B2FB3A70D00F5DDE2 /* ColorPaletteBar.swift */,
 				385001112FB3A70D00F5DDE2 /* ValidationDiffSheet.swift */,
 			);
@@ -536,6 +547,7 @@
 				FF0C4401A00E0002DEADBEEF /* HistorySnapshotCompactor.swift */,
 				A01234560016 /* OCRManager.swift */,
 				385001052FB3A70D00F5DDE2 /* GridCellSampler.swift */,
+				B7A1E0C14F0A4E1D9C2A2002 /* PatternJSONImporter.swift */,
 				386001012FB3A70D00F5DDE2 /* GridOCRSampler.swift */,
 				3850010F2FB3A70D00F5DDE2 /* GridValidator.swift */,
 				A0123456001C /* AIService.swift */,
@@ -866,6 +878,10 @@
 				B7A1E0C14F0A4E1D9C2A0003 /* PartsBaseColorStepView.swift in Sources */,
 				B7A1E0C14F0A4E1D9C2A0007 /* PartsBoardStepView.swift in Sources */,
 				B7A1E0C14F0A4E1D9C2A0F01 /* PartsAssemblyStepView.swift in Sources */,
+				B7A1E0C14F0A4E1D9C2A2001 /* PatternJSONImporter.swift in Sources */,
+				B7A1E0C14F0A4E1D9C2A2005 /* PatternWatermark.swift in Sources */,
+				B7A1E0C14F0A4E1D9C2A2007 /* PartsSpaceView.swift in Sources */,
+				B7A1E0C14F0A4E1D9C2A2003 /* PatternJSONImportButton.swift in Sources */,
 				B7A1E0C14F0A4E1D9C2A1F01 /* AssemblyReferencePane.swift in Sources */,
 				B7A1E0C14F0A4E1D9C2A0107 /* BoardCanvas.swift in Sources */,
 				B7A1E0C14F0A4E1D9C2A0407 /* PartOriginalSheet.swift in Sources */,
