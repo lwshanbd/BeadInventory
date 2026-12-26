@@ -3,12 +3,13 @@
   "checkpoint_id": "9e996e30b871",
   "strategy": "manual-commit",
   "branch": "claude/assembly-reference-image",
-  "checkpoints_count": 11,
+  "checkpoints_count": 12,
   "files_touched": [
     "BeadInventory.xcodeproj/project.pbxproj",
     "BeadInventory/Localizable.xcstrings",
     "BeadInventory/Managers/InventoryManager.swift",
     "BeadInventory/Managers/PatternSourceStore.swift",
+    "BeadInventory/Views/PatternHighlight/Parts/AssemblyReferencePane.swift",
     "BeadInventory/Views/PatternHighlight/Parts/PartsAssemblyStepView.swift",
     "BeadInventory/Views/PatternHighlight/Parts/PartsSheetFlowView.swift"
   ],
@@ -18,13 +19,19 @@
       "transcript": "/9e/996e30b871/0/full.jsonl",
       "content_hash": "/9e/996e30b871/0/content_hash.txt",
       "prompt": "/9e/996e30b871/0/prompt.txt"
+    },
+    {
+      "metadata": "/9e/996e30b871/1/metadata.json",
+      "transcript": "/9e/996e30b871/1/full.jsonl",
+      "content_hash": "/9e/996e30b871/1/content_hash.txt",
+      "prompt": "/9e/996e30b871/1/prompt.txt"
     }
   ],
   "token_usage": {
-    "input_tokens": 382,
-    "cache_creation_tokens": 1605342,
-    "cache_read_tokens": 50273163,
-    "output_tokens": 270346,
-    "api_call_count": 176
+    "input_tokens": 426,
+    "cache_creation_tokens": 1826992,
+    "cache_read_tokens": 53385167,
+    "output_tokens": 297179,
+    "api_call_count": 198
   }
 }
