@@ -2101,12 +2101,12 @@
         }
       }
     },
-    "拖动查看图纸，双指捏合可缩放。如需编辑格子，请在上方切换为「清除」或「填补」。" : {
+    "拖动查看图纸，双指捏合可缩放。如需编辑格子，请在上方切换工具。" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Drag to look around, pinch to zoom. To change cells, switch to Erase or Add above."
+            "value" : "Drag to look around, pinch to zoom. To change cells, switch tools above."
           }
         }
       }
@@ -6151,7 +6151,6 @@
       }
     },
     "分组" : {
-      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -14733,16 +14732,6 @@
         }
       }
     },
-    "插件与其它零件摆在同一块板上。用右上角菜单「全部重新排列为」可让插件单独成板。" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Connectors are sharing a board with other parts. Use “Rearrange all as” in the top-right menu to give them a board of their own."
-          }
-        }
-      }
-    },
     "插件板 · %@" : {
       "localizations" : {
         "en" : {
@@ -15439,6 +15428,126 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Check Each"
+          }
+        }
+      }
+    },
+    "分组 %lld" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Group %lld"
+          }
+        }
+      }
+    },
+    "分组名称" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Group name"
+          }
+        }
+      }
+    },
+    "新建分组" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "New Group"
+          }
+        }
+      }
+    },
+    "移出分组" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Remove from Group"
+          }
+        }
+      }
+    },
+    "排拼豆板时只与同组零件同板" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Shares boards only with parts in the same group"
+          }
+        }
+      }
+    },
+    "不同分组的零件摆在同一块板上。在右上角菜单里重新选一次板子尺寸，可让各分组单独成板。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Parts from different groups share a board. Choose a board size again from the menu at the top right to give each group its own boards."
+          }
+        }
+      }
+    },
+    "油漆桶" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fill"
+          }
+        }
+      }
+    },
+    "该空白区域未封闭，请先补齐边缘。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This empty area isn’t enclosed. Complete its edges first."
+          }
+        }
+      }
+    },
+    "请先在上方选择一个色号，再点按需要填满的区域。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choose a color above, then tap the area to fill."
+          }
+        }
+      }
+    },
+    "点按封闭的空白区域即可填满，点按同色区域可整片换色。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tap an enclosed empty area to fill it, or tap an area of one color to recolor it."
+          }
+        }
+      }
+    },
+    "当前排布为 %@，投影在豆板左上角" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The current layout is %@, projected at the top left of the pegboard"
+          }
+        }
+      }
+    },
+    "子项目：%@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Subprojects: %@"
           }
         }
       }

@@ -28,12 +28,13 @@
 //  换回来看不见图纸，用户得来回按十几次，靠脑子记住上一眼看到的是什么。
 //  要比的两样东西必须同时在眼里（同 `PartOriginalSheet` 那一屏）。
 //
-//  ## 三个工具，一次只干一件事
+//  ## 四个工具，一次只干一件事
 //
 //    挪图  拖动看图、两指捏合放大。默认就是它 —— 进来第一件事是看，不是画，
 //          落指就擦掉的话，用户想挪一下图就毁了一片格子。
 //    擦掉  划过的格子变成「没有豆子」。原来有豆子的记成用户删掉的，核对颜色的「空」里不再列出
 //    补上  划过的格子变成选中的那个色号
+//    油漆桶  点一下，把围起来的那一片整个填成选中的色号
 //
 //  ## 改完就是改完了
 //
@@ -80,7 +81,7 @@ struct PartCellBrushView: View {
     /// 而是被抗锯齿摊成的一层灰雾，见 `gridLines`。
     @Environment(\.displayScale) private var displayScale
 
-    enum Tool: Hashable { case move, erase, paint }
+    enum Tool: Hashable { case move, erase, paint, bucket }
 
     @State private var tool: Tool = .move
     /// 手上这一份格子。**不直接改 `parts`**：一笔下去要改几十格，
@@ -141,6 +142,8 @@ struct PartCellBrushView: View {
     /// 零件那一层这次没画出来，屏幕上是上一次的样子。颗数照样在变 ——
     /// 不说的话用户会以为「数字在动、画面不动」是数字在骗人，然后对着已经空了的格子再擦一遍。
     @State private var overlayStale = false
+    /// 油漆桶点在没围起来的空白上，没填
+    @State private var bucketLeaks = false
     /// 用户挑的那个色号在这张图纸的色号体系里没有对应的
     @State private var pickUnusable = false
 
@@ -177,6 +180,10 @@ struct PartCellBrushView: View {
         /// 上一次划到哪一格。手指移得快时两次事件之间会跳过好几格，
         /// 拿它把中间那几格补上，否则划出来的是一串虚线。
         var last: (row: Int, col: Int)?
+        /// 手指按着没抬
+        var touching = false
+        /// 这次按下之后捏合过。捏合抬手时那根手指几乎没动，不能当成油漆桶的点按。
+        var pinched = false
 
         func reset() {
             changes = []
@@ -567,12 +574,13 @@ struct PartCellBrushView: View {
         ((v / px).rounded() + 0.5) * px
     }
 
-    /// 这一下算不算画：工具不是「挪图」，而且**起点**落在格子那一块。
+    /// 这一下算不算画：工具是「擦掉」或「补上」，而且**起点**落在格子那一块。
+    /// 油漆桶不算：它认点按，拖动照样挪图。
     ///
     /// 两个分量一起判，所以横竖两种切法用的是同一行代码 —— 没切到的那个轴
     /// 原点是 0，那一维恒成立（见 `panes`）。
     private func drawing(from start: CGPoint, editorOrigin o: CGPoint) -> Bool {
-        tool != .move && start.x >= o.x && start.y >= o.y
+        (tool == .erase || tool == .paint) && start.x >= o.x && start.y >= o.y
     }
 
     /// 整块画布上的一点 → 它所在那一块自己的坐标。两块共用同一个 `transform`，
@@ -637,6 +645,10 @@ struct PartCellBrushView: View {
                 SimultaneousGesture(
                     DragGesture(minimumDistance: 0)
                         .onChanged { value in
+                            if !stroke.touching {
+                                stroke.touching = true
+                                stroke.pinched = pinchContentAnchor != nil
+                            }
                             // 捏合**起来之后**别再顺手画 —— 锚点是 `MagnifyGesture.onChanged`
                             // 第一拍设上的，所以这道 guard 拦的是那之后继续送进来的拖动事件。
                             // 起来**之前**漏进来的那一两拍是下面 `rollbackStroke()` 退掉的，
@@ -663,6 +675,9 @@ struct PartCellBrushView: View {
                             }
                         }
                         .onEnded { value in
+                            let pinched = stroke.pinched
+                            stroke.touching = false
+                            stroke.pinched = false
                             // 认**起点**不认落点：一笔从格子那一块划到图纸那一块，
                             // 抬手时还得走 `endStroke()` 把这一笔记进撤销栈。
                             if drawing(from: value.startLocation, editorOrigin: editorOrigin) {
@@ -677,10 +692,16 @@ struct PartCellBrushView: View {
                                 endStroke()
                             } else {
                                 lastPan = pan
+                                let moved = hypot(value.translation.width, value.translation.height)
+                                if tool == .bucket, !pinched, moved < 10,
+                                   let p = brushLocal(value.location, editorOrigin: editorOrigin) {
+                                    pour(at: p)
+                                }
                             }
                         },
                     MagnifyGesture()
                         .onChanged { value in
+                            stroke.pinched = true
                             if pinchContentAnchor == nil {
                                 pinchScreenPoint = paneLocal(value.startLocation, editorOrigin: editorOrigin)
                                 pinchContentAnchor = unzoomed(pinchScreenPoint)
@@ -717,6 +738,8 @@ struct PartCellBrushView: View {
             } else if pickUnusable {
                 warning("所选色号在此图纸的色号体系中没有对应项，请更换一个色号。",
                         icon: "paintpalette", isError: true)
+            } else if bucketLeaks {
+                warning("该空白区域未封闭，请先补齐边缘。", icon: "paintbrush", isError: true)
             } else if imageUnavailable {
                 warning("本次无法读取图纸上的该区域，无法对照图纸，请参照实物修改。",
                         icon: "photo.badge.exclamationmark", isError: false)
@@ -726,6 +749,7 @@ struct PartCellBrushView: View {
                 Text("移动").tag(Tool.move)
                 Text("清除").tag(Tool.erase)
                 Text("填补").tag(Tool.paint)
+                Text("油漆桶").tag(Tool.bucket)
             }
             .pickerStyle(.segmented)
             .onChange(of: tool) { _, new in
@@ -737,10 +761,11 @@ struct PartCellBrushView: View {
                 settlePinch()
                 // 离开「补上」时色号栏整条消失，「换一个色号」那句就没处换了；
                 // 而它排在告警链最前面，会一直把「这次取不到图纸上的这一块」压在下面。
-                if new != .paint { pickUnusable = false }
+                if new != .paint && new != .bucket { pickUnusable = false }
+                bucketLeaks = false
             }
 
-            if tool == .paint {
+            if tool == .paint || tool == .bucket {
                 paintColorBar
             }
 
@@ -914,7 +939,7 @@ struct PartCellBrushView: View {
 
     private var hint: String {
         switch tool {
-        case .move: return String(localized: "拖动查看图纸，双指捏合可缩放。如需编辑格子，请在上方切换为「清除」或「填补」。")
+        case .move: return String(localized: "拖动查看图纸，双指捏合可缩放。如需编辑格子，请在上方切换工具。")
         // 画笔状态下拖动是画，不是挪 —— 放大之后想看旁边那块，得知道从哪儿挪。
         // 分栏时图纸那一块就是现成的把手（那儿只挪不画），收起来时只能切回「挪图」。
         // **别写「上面那条」**：`panes` 沿画布长边切，横屏时图纸在左边。
@@ -927,6 +952,10 @@ struct PartCellBrushView: View {
             return showsCompare
                 ? String(localized: "用手指划过需要填补的格子。放大后如需平移，请拖动图纸区域。")
                 : String(localized: "用手指划过需要填补的格子。放大后如需平移，请先切换回「移动」。")
+        case .bucket:
+            return paintFill == nil
+                ? String(localized: "请先在上方选择一个色号，再点按需要填满的区域。")
+                : String(localized: "点按封闭的空白区域即可填满，点按同色区域可整片换色。")
         }
     }
 
@@ -1011,13 +1040,11 @@ struct PartCellBrushView: View {
             // 还没挑色号（图纸上一个都没认出来）。**别让这一下变成没反应的空点** ——
             // 直接把选色盘推上来，那正是他现在唯一该做的事。
             guard let paintFill else {
-                if !showingCodePicker {
-                    pickedCodes = []
-                    showingCodePicker = true
-                }
+                askForColor()
                 return
             }
             target = paintFill
+        case .bucket: return
         }
 
         // 划到框外面：**把锚点清掉**。留着的话，用户从框里划出去、绕一圈再划回来，
@@ -1050,6 +1077,30 @@ struct PartCellBrushView: View {
         // 每秒还有几十个事件，一格都没变，照样刷就是白烧电。
         // 单图纸模式一张七万格，位图方案本来就是为了避掉这种量。
         if stroke.changes.count != changesBefore { refresh() }
+    }
+
+    private func askForColor() {
+        guard !showingCodePicker else { return }
+        pickedCodes = []
+        showingCodePicker = true
+    }
+
+    /// 油漆桶点了一下：把点中那一格连着的一片整个填成选中的色号。算一笔，撤销一次全退。
+    private func pour(at point: CGPoint) {
+        guard let hit = cellIndex(at: point) else { return }
+        guard let paintFill else {
+            askForColor()
+            return
+        }
+        guard let region = PartCellBucket.region(in: cells, row: hit.row, col: hit.col) else {
+            bucketLeaks = true
+            return
+        }
+        bucketLeaks = false
+        for cell in region { setCell(row: cell.row, col: cell.col, to: paintFill) }
+        guard !stroke.changes.isEmpty else { return }
+        refresh()
+        endStroke()
     }
 
     private func setCell(row: Int, col: Int, to fill: PartCellFill) {
@@ -1228,7 +1279,7 @@ struct PartCellBrushView: View {
         pickUnusable = false
         let code = bead.displayCode(for: colorSystem)
         paintFill = .code(code)
-        tool = .paint
+        if tool != .bucket { tool = .paint }
         // 图纸上没用过的色号也要能画出来，不然补上去的格子是一片灰
         if overlayColors[code] == nil {
             overlayColors[code] = bead.color
@@ -1286,6 +1337,7 @@ struct PartCellBrushView: View {
         imageUnavailable = false
         writeFailed = false
         pickUnusable = false
+        bucketLeaks = false
         // 倍数和平移是按上一块的行列数夹出来的（`clampPan`），留着的话
         // 新那一块进来就悬在半空，而用户以为自己点开了个空零件。
         zoom = 1
@@ -1449,6 +1501,37 @@ struct PartCellBrushView: View {
         } else {
             paintFill = nil
         }
+    }
+}
+
+// MARK: - 油漆桶
+
+enum PartCellBucket {
+    /// 点中那一格连着的一片（同样是空的，或者同一个色号）。
+    ///
+    /// 只认上下左右相连：两颗斜着挨着的豆子也算围住了，不会从斜角漏出去。
+    /// 空白一路通到格子的最外圈，就是没围起来，返回 nil —— 照填的话零件外面会铺满豆子。
+    static func region(in cells: [[PartCellFill]], row: Int, col: Int) -> [(row: Int, col: Int)]? {
+        guard cells.indices.contains(row), cells[row].indices.contains(col) else { return [] }
+        let target = cells[row][col]
+        var seen = cells.map { Array(repeating: false, count: $0.count) }
+        seen[row][col] = true
+        var region = [(row: row, col: col)]
+        var next = 0
+        while next < region.count {
+            let (r, c) = region[next]
+            next += 1
+            for (nr, nc) in [(r - 1, c), (r + 1, c), (r, c - 1), (r, c + 1)] {
+                guard cells.indices.contains(nr), cells[nr].indices.contains(nc) else {
+                    if target == .empty { return nil }
+                    continue
+                }
+                guard !seen[nr][nc], cells[nr][nc] == target else { continue }
+                seen[nr][nc] = true
+                region.append((nr, nc))
+            }
+        }
+        return region
     }
 }
 

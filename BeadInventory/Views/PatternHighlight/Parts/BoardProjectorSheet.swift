@@ -195,15 +195,25 @@ struct BoardProjectorSheet: View {
     ///
     /// 不自动改：那四个角是对着上一块板的角放的，格数一改，用户眼前的画面会突然变样，
     /// 而他并没有要求任何东西改变。所以说清楚 + 一下点过去。
+    ///
+    /// 排布比手上的板小、放得进去时不算对不上：用户就是在一块大板的左上角拼这一块。
+    /// 只说一声落在哪儿，不用警告色。
     @ViewBuilder
     private var mismatchNote: some View {
         if let suggestedBoard,
            suggestedBoard.cols != projector.boardCols || suggestedBoard.rows != projector.boardRows {
             VStack(alignment: .leading, spacing: Theme.Spacing.xs) {
-                Text("当前投影显示的是「\(suggestedBoard.label)」板型，与设置不一致")
-                    .font(.caption)
-                    .foregroundColor(Theme.ColorToken.Status.warning)
-                    .fixedSize(horizontal: false, vertical: true)
+                Group {
+                    if inset != nil {
+                        Text("当前排布为 \(suggestedBoard.label)，投影在豆板左上角")
+                            .foregroundColor(Theme.ColorToken.Text.secondary)
+                    } else {
+                        Text("当前投影显示的是「\(suggestedBoard.label)」板型，与设置不一致")
+                            .foregroundColor(Theme.ColorToken.Status.warning)
+                    }
+                }
+                .font(.caption)
+                .fixedSize(horizontal: false, vertical: true)
                 // 单独一行、描个边：跟在一句话后面的纯文字按钮看着就是那句话的一部分，
                 // 而这一下是要改掉一个会影响每一格的数。
                 Button("改成 \(suggestedBoard.label)") {
@@ -213,6 +223,11 @@ struct BoardProjectorSheet: View {
                 .buttonStyle(.bordered)
             }
         }
+    }
+
+    /// 排布比手上的豆板小时，它在豆板左上角占的那一块。
+    private var inset: BeadBoardSize? {
+        suggestedBoard?.inset(cols: projector.boardCols, rows: projector.boardRows)
     }
 
     // MARK: - 说明
@@ -269,6 +284,7 @@ struct BoardProjectorSheet: View {
                 // 预览里看到的是个空框，跟他抬头看到的画面对不上号。
                 guideLines(scale: scale)
                 alignmentMarks(scale: scale)
+                insetOutline(scale: scale)
 
                 ForEach(Array(ProjectorCorner.allCases.enumerated()), id: \.element) { index, corner in
                     // 把手上那个直角要顺着板子的两条边画，所以得知道左右两个邻角在哪儿。
@@ -340,6 +356,16 @@ struct BoardProjectorSheet: View {
                 }
             }
             .stroke(Color.white.opacity(0.85), lineWidth: 1.5)
+        }
+    }
+
+    /// 排布占的那一块，跟外屏校准时画的是同一条虚线。
+    @ViewBuilder
+    private func insetOutline(scale: CGFloat) -> some View {
+        if let inset, let mapping = projector.mapping(in: screen),
+           let outline = mapping.outline(cols: inset.cols, rows: inset.rows) {
+            outline.applying(CGAffineTransform(scaleX: scale, y: scale))
+                .stroke(Color.white.opacity(0.9), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
         }
     }
 

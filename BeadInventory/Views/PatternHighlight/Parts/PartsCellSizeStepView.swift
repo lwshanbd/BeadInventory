@@ -76,8 +76,10 @@ struct PartsCellSizeStepView: View {
     var subjectLabel: LocalizedStringKey?
     /// 能不能删掉当前这个。单图纸不能：删掉整张图纸没有任何意义。
     var allowsDelete = true
-    /// 能不能把当前这个标成插件。单图纸不能：一共就一张图纸，没有「分开排板」这件事。
+    /// 能不能给当前这个标插件、分组。单图纸不能：一共就一张图纸，没有「分开排板」这件事。
     var allowsConnectorMark = true
+    /// 已经有的自定义分组。要整套图纸的，这一屏的 `parts` 只有眼前这一张上的零件。
+    var groupNames: [String] = []
     /// 复制当前这个零件、改复制那份的镜像、取消复制。交给容器做：板上的摆放要一起改，
     /// 而这一屏看不见板子。nil = 不能复制（单图纸只有一整张图纸）。
     /// 按钮跟「插件」在同一行，`allowsConnectorMark` 关掉时也不显示。
@@ -412,8 +414,20 @@ struct PartsCellSizeStepView: View {
     private func connectorChip(for part: BeadPart) -> some View {
         let on = part.isConnectorPart
         return chip("插件", systemImage: "puzzlepiece.extension.fill", on: on) {
-            setConnector(!on, for: part)
+            setGroup(on ? .regular : .connector, for: part)
         }
+    }
+
+    /// 「分组」：同一组的零件排在一起，不跟别的组同板。
+    private func groupChip(for part: BeadPart) -> some View {
+        var name: String?
+        if case .custom(let own) = part.group { name = own }
+        return PartGroupMenu(names: groupNames, current: name) { group in
+            setGroup(group, for: part)
+        } label: {
+            chipLabel(Text(name ?? String(localized: "分组")), systemImage: "tag", on: name != nil)
+        }
+        .buttonStyle(.plain)
     }
 
     /// 「镜像复制」：多拼一块左右翻过来的同款零件。图纸常常只画一只左耳，右耳就是它的镜像。
@@ -445,38 +459,39 @@ struct PartsCellSizeStepView: View {
     private func chip(_ title: LocalizedStringKey, systemImage: String, on: Bool,
                       action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Label(title, systemImage: systemImage)
-                .lineLimit(1)
-                .fixedSize()
-                .font(.footnote.weight(.medium))
-                .foregroundColor(on
-                                 ? Theme.ColorToken.Morandi.mauve
-                                 : Theme.ColorToken.Text.secondary)
-                .padding(.horizontal, Theme.Spacing.md)
-                .padding(.vertical, Theme.Spacing.xs)
-                .background(
-                    Capsule().fill(on
-                                   ? Theme.ColorToken.Morandi.mauve.opacity(0.22)
-                                   : Theme.ColorToken.Surface.elevated)
-                )
-                .overlay(
-                    Capsule().stroke(on ? Theme.ColorToken.Morandi.mauve : Color.clear,
-                                     lineWidth: 1.5)
-                )
+            chipLabel(Text(title), systemImage: systemImage, on: on)
         }
         .buttonStyle(.plain)
     }
 
-    /// 标 / 取消标插件。
-    ///
-    /// 取消时写回 nil 而不是 false：这个字段的缺省就是「不是插件」，
-    /// 存个 false 进去只会让每张图纸的 JSON 白长一截。
+    private func chipLabel(_ title: Text, systemImage: String, on: Bool) -> some View {
+        Label { title } icon: { Image(systemName: systemImage) }
+            .lineLimit(1)
+            .fixedSize()
+            .font(.footnote.weight(.medium))
+            .foregroundColor(on
+                             ? Theme.ColorToken.Morandi.mauve
+                             : Theme.ColorToken.Text.secondary)
+            .padding(.horizontal, Theme.Spacing.md)
+            .padding(.vertical, Theme.Spacing.xs)
+            .background(
+                Capsule().fill(on
+                               ? Theme.ColorToken.Morandi.mauve.opacity(0.22)
+                               : Theme.ColorToken.Surface.elevated)
+            )
+            .overlay(
+                Capsule().stroke(on ? Theme.ColorToken.Morandi.mauve : Color.clear,
+                                 lineWidth: 1.5)
+            )
+    }
+
+    /// 换组（插件也算一组）。
     ///
     /// 这里**不碰网格、不碰颜色**，所以不必像改格线那样作废什么东西 ——
-    /// 标不标插件只影响最后排板子时它落在哪一块板上。
-    private func setConnector(_ on: Bool, for part: BeadPart) {
+    /// 换不换组只影响最后排板子时它落在哪一块板上。
+    private func setGroup(_ group: BoardPartsGroup, for part: BeadPart) {
         guard let index = parts.firstIndex(where: { $0.id == part.id }) else { return }
-        parts[index].isConnector = on ? true : nil
+        parts[index].setGroup(group)
         // 标一个存一个，跟点「对齐了」一样：一张图纸四十九个零件是能横跨好几天的活，
         // 不该等到走完整条流程才落盘。
         onConfirmPart()
@@ -726,10 +741,14 @@ struct PartsCellSizeStepView: View {
                 // 零件清单那屏是一片缩略图，看不清；到了拼豆板那屏，板已经排完了。
                 if allowsConnectorMark {
                     VStack(alignment: .leading, spacing: Theme.Spacing.xs) {
-                        HStack(spacing: Theme.Spacing.sm) {
-                            connectorChip(for: sample)
-                            copyChips(for: sample)
-                            Spacer(minLength: 0)
+                        // 能横着滑：分组名是用户起的，复制过之后又多一个按钮，一行不一定放得下
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: Theme.Spacing.sm) {
+                                connectorChip(for: sample)
+                                groupChip(for: sample)
+                                copyChips(for: sample)
+                            }
+                            .padding(1.5)
                         }
 
                         // 这一句说的是标了插件之后板子会变成什么样，不是「插件是什么」：
@@ -738,6 +757,10 @@ struct PartsCellSizeStepView: View {
                         // 看着像在说复制出来的那块要单独占一块板。
                         if sample.isConnectorPart {
                             Text("排拼豆板时单独占一块板")
+                                .font(.caption)
+                                .foregroundColor(Theme.ColorToken.Text.tertiary)
+                        } else if sample.group != .regular {
+                            Text("排拼豆板时只与同组零件同板")
                                 .font(.caption)
                                 .foregroundColor(Theme.ColorToken.Text.tertiary)
                         }

@@ -124,7 +124,10 @@ struct BoardExternalDisplayView: View {
             // 校准时才画四个角标和辅助线。平时一道都不画：拼的人照着画面按豆子，
             // 多几条亮线他会当成格线数进去。
             if projector.isCalibrating {
-                ProjectorCalibrationMarks(mapping: mapping, activeCorner: projector.activeCorner)
+                ProjectorCalibrationMarks(
+                    mapping: mapping, activeCorner: projector.activeCorner,
+                    inset: content?.board.size.inset(cols: mapping.boardCols, rows: mapping.boardRows)
+                )
             }
         }
     }

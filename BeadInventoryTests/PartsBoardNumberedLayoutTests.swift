@@ -159,4 +159,31 @@ final class PartsBoardNumberedLayoutTests: XCTestCase {
         XCTAssertTrue(result.boards.isEmpty)
         XCTAssertEqual(result.unplaced.count, 3)
     }
+
+    /// 分了组的零件不跟别的组同板：整套重排、把没摆的接着往板上放，两条路都要守住。
+    func testGroupsNeverShareABoard() {
+        var parts = (0..<8).map { _ in makePart(cols: 4, rows: 4) }
+        for index in [1, 4] { parts[index].setGroup(.custom("耳朵")) }
+        for index in [2, 5] { parts[index].setGroup(.custom("身体")) }
+        parts[3].setGroup(.connector)
+        let size = BeadBoardSize(cols: 20, rows: 20)
+        let groups = PartsBoardPacker.groups(in: parts)
+
+        for layout in BoardLayout.allCases {
+            let packed = PartsBoardPacker.pack(pieces: PartsBoardPacker.Piece.one(each: parts),
+                                               size: size, spacing: .tight, layout: layout)
+            XCTAssertEqual(packed.boards.map { $0.partsKind(groups: groups) },
+                           [.only(.regular), .only(.custom("耳朵")), .only(.custom("身体")), .only(.connector)])
+            XCTAssertEqual(packed.boards.map(\.placements.count), [3, 2, 2, 1])
+        }
+
+        var boards: [PartsBoard] = []
+        var occupancies: [BoardOccupancy] = []
+        for part in parts {
+            PartsBoardPacker.placeOne(part, into: &boards, occupancies: &occupancies,
+                                      size: size, spacing: .tight, groups: groups)
+        }
+        XCTAssertEqual(boards.count, 4)
+        XCTAssertFalse(boards.contains { $0.partsKind(groups: groups) == .mixed })
+    }
 }

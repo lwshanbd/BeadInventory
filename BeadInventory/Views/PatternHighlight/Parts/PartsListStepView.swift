@@ -37,7 +37,7 @@ struct PartsListStepView: View {
     /// 分区对齐模式：下一步先问要不要逐个核对，不核对就去底色，所以按钮不写「量格子」
     var gridsReady = false
     /// 镜像复制，交给容器做（板上的摆放要一起改）。只有分区对齐模式给：那边不一定经过「量格子」，
-    /// 插件和镜像复制得在清单里标。nil = 不显示这两个按钮。
+    /// 镜像复制得在清单里点。nil = 不显示这个按钮。
     var onAddMirrored: ((UUID) -> Void)?
 
     @State private var selection: Set<UUID> = []
@@ -476,6 +476,7 @@ struct PartsListStepView: View {
                         PartThumbnailCell(
                             title: part.displayName(order: index),
                             order: index + 1,
+                            groupName: Self.groupLabel(of: part),
                             image: thumbnails[part.id],
                             isSelected: selection.contains(part.id),
                             isOverlapping: overlapping.contains(part.id)
@@ -490,6 +491,15 @@ struct PartsListStepView: View {
                 }
                 .padding(Theme.Spacing.lg)
             }
+        }
+    }
+
+    /// 缩略图上写的组名。没分组的不写。
+    private static func groupLabel(of part: BeadPart) -> String? {
+        switch part.group {
+        case .regular: return nil
+        case .connector: return String(localized: "插件")
+        case .custom(let name): return name
         }
     }
 
@@ -549,7 +559,7 @@ struct PartsListStepView: View {
                 .font(.footnote)
                 .lineLimit(1)
 
-                if let onAddMirrored { partMarks(onAddMirrored) }
+                partMarks
             }
 
             // **这个按钮任何时候都在。** 以前它藏在「没选中任何零件」那一支里：
@@ -590,16 +600,24 @@ struct PartsListStepView: View {
         .background(.regularMaterial)
     }
 
-    private func partMarks(_ onAddMirrored: @escaping (UUID) -> Void) -> some View {
+    /// 插件、分组、镜像复制。分组放在这一屏是因为这里能多选：一组零件常常有十几个，
+    /// 在「量格子」那屏得一个一个标。
+    private var partMarks: some View {
         let chosen = parts.filter { selection.contains($0.id) }
         let allConnectors = chosen.allSatisfy(\.isConnectorPart)
         let single = chosen.count == 1 ? chosen.first : nil
         let copies = single?.copyCount ?? 1
+        // 选中的几个全在同一个自定义分组里，才算「现在是这一组」
+        let groupName: String? = {
+            guard case .custom(let name)? = chosen.first?.group,
+                  chosen.allSatisfy({ $0.group == .custom(name) }) else { return nil }
+            return name
+        }()
         return HStack(spacing: Theme.Spacing.sm) {
             Button {
                 var updated = parts
                 for index in updated.indices where selection.contains(updated[index].id) {
-                    updated[index].isConnector = allConnectors ? nil : true
+                    updated[index].setGroup(allConnectors ? .regular : .connector)
                 }
                 parts = updated
             } label: {
@@ -609,20 +627,36 @@ struct PartsListStepView: View {
             .buttonStyle(.bordered)
             .tint(allConnectors ? Theme.ColorToken.Morandi.mauve : nil)
 
-            Button {
-                if let single { onAddMirrored(single.id) }
-            } label: {
-                Group {
-                    if copies > 1 {
-                        Label("共 \(copies) 份", systemImage: "checkmark")
-                    } else {
-                        Label("镜像复制", systemImage: "plus.square.on.square")
-                    }
+            PartGroupMenu(names: BoardPartsGroup.customNames(in: parts), current: groupName) { group in
+                var updated = parts
+                for index in updated.indices where selection.contains(updated[index].id) {
+                    updated[index].setGroup(group)
                 }
-                .frame(maxWidth: .infinity)
+                parts = updated
+            } label: {
+                Label(groupName ?? String(localized: "分组"),
+                      systemImage: groupName == nil ? "tag" : "checkmark")
+                    .frame(maxWidth: .infinity)
             }
             .buttonStyle(.bordered)
-            .disabled(single == nil || copies > 1)
+            .tint(groupName == nil ? nil : Theme.ColorToken.Morandi.mauve)
+
+            if let onAddMirrored {
+                Button {
+                    if let single { onAddMirrored(single.id) }
+                } label: {
+                    Group {
+                        if copies > 1 {
+                            Label("共 \(copies) 份", systemImage: "checkmark")
+                        } else {
+                            Label("镜像复制", systemImage: "plus.square.on.square")
+                        }
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+                .disabled(single == nil || copies > 1)
+            }
         }
         .font(.footnote)
         .lineLimit(1)
@@ -662,7 +696,7 @@ struct PartsListStepView: View {
         merged.cells = []
         merged.beadMask = nil
         merged.gridConfirmed = nil
-        // `isConnector` 刻意不清：它说的是「这块零件是干什么用的」，不是网格的一个状态
+        // `isConnector`、`boardGroup` 刻意不清：它说的是「这块零件是干什么用的」，不是网格的一个状态
         // —— 两块插件合成一块还是插件。混着选的沿用第一块，用户在「量格子」那屏一眼
         // 就看得见，也改得掉。
 
@@ -812,7 +846,7 @@ struct PartsListStepView: View {
                 // 检测跑在后台，这期间用户照样能删零件、合并、点别的框，
                 // 下标早就不是当初那个了 —— 必须按 id 重新定位。
                 guard let index = parts.firstIndex(where: { $0.id == id }) else { return }
-                // 插件标记跟着拆出来的每一块走（同合并那条）：一块插件拆成两块，
+                // 插件标记和分组跟着拆出来的每一块走（同合并那条）：一块插件拆成两块，
                 // 两块都还是插件。不带的话用户得回「量格子」逐块重标，而他记得自己标过。
                 // 要拼几份、镜像不镜像也一样，不带的话会悄悄变回一份，豆子跟着少扣。
                 let replacements = mine.map {
@@ -820,6 +854,7 @@ struct PartsListStepView: View {
                                          isConnector: target.isConnector, copies: target.copies,
                                          page: target.page)
                     piece.mirrorsCopy = target.mirrorsCopy
+                    piece.boardGroup = target.boardGroup
                     return piece
                 }
                 var next = parts
@@ -1253,6 +1288,8 @@ private struct PartEditHandles: View {
 private struct PartThumbnailCell: View {
     let title: String
     let order: Int
+    /// 在哪个分组。写在缩略图上，不然取消选择之后就看不出哪些已经分过了。
+    let groupName: String?
     let image: UIImage?
     let isSelected: Bool
     let isOverlapping: Bool
@@ -1286,6 +1323,18 @@ private struct PartThumbnailCell: View {
                     .padding(.vertical, 2)
                     .background(Capsule().fill(Theme.ColorToken.Morandi.mauve))
                     .padding(4)
+            }
+            .overlay(alignment: .bottom) {
+                if let groupName {
+                    Text(groupName)
+                        .font(.caption2.weight(.medium))
+                        .lineLimit(1)
+                        .foregroundStyle(Theme.ColorToken.Text.primary)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 1)
+                        .background(Capsule().fill(Theme.ColorToken.Surface.background))
+                        .padding(4)
+                }
             }
             .overlay(
                 RoundedRectangle(cornerRadius: Theme.Radius.sm, style: .continuous)

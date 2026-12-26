@@ -1332,6 +1332,7 @@ struct PartsSheetFlowView: View {
                             path = steps([.list, .cellSize, .baseColor])
                         }
                     },
+                    groupNames: BoardPartsGroup.customNames(in: parts),
                     onEditCopy: { editCopy(of: $0, $1) },
                     isCopyMirrored: { PartCopyEdit.isCopyMirrored($0, boards: boards) },
                     focusPartId: regridTarget,

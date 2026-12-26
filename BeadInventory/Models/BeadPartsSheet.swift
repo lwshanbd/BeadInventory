@@ -186,6 +186,15 @@ struct BeadPart: Identifiable, Codable, Equatable, Sendable {
     /// **Optional 是为了老数据**（理由同 `gridConfirmed`）。
     var isConnector: Bool?
 
+    /// 用户给这个零件起的分组名。自动排版时同一组的零件摆在一起，不跟别的组同板。
+    ///
+    /// 跟 `isConnector` 只会有一个：两个都管「排到哪块板上」。改分组一律走 `setGroup`，
+    /// 读分组一律问 `group`，不要直接看这两个字段。
+    /// 有哪些分组不单独存，从零件身上收（见 `BoardPartsGroup.customNames`）：没有零件用的分组自然就没了。
+    ///
+    /// **Optional 是为了老数据**（理由同 `gridConfirmed`）。
+    var boardGroup: String?
+
     /// 这个零件一共要拼几份。nil = 一份。
     ///
     /// **记在零件上，不去数板上摆了几份。** 板上的摆放随时会少：重排时放不下、格子被擦空
@@ -311,6 +320,19 @@ struct BeadPart: Identifiable, Codable, Equatable, Sendable {
 
     /// 用户把这个零件标成了插件
     var isConnectorPart: Bool { isConnector == true }
+
+    /// 排拼豆板时算哪一组
+    var group: BoardPartsGroup {
+        if isConnectorPart { return .connector }
+        if let boardGroup, !boardGroup.isEmpty { return .custom(boardGroup) }
+        return .regular
+    }
+
+    /// 换组。缺省值一律写回 nil，不让每张图纸的 JSON 白长一截。
+    mutating func setGroup(_ group: BoardPartsGroup) {
+        isConnector = group == .connector ? true : nil
+        if case .custom(let name) = group { boardGroup = name } else { boardGroup = nil }
+    }
 
     /// 要拼几份。「一份」有 nil 和 1 两种存法，别的地方一律问这里，不要自己判 `copies`。
     var copyCount: Int { max(1, copies ?? 1) }
