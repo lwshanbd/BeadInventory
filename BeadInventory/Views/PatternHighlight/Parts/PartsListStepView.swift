@@ -34,7 +34,7 @@ struct PartsListStepView: View {
     let projectId: UUID
     /// 用户在这一屏补了张原图。调用方据此重新裁一次工作图。
     let onSourceLoaded: () -> Void
-    /// 分区对齐模式：格子跟着区定好了，下一步不是量格子
+    /// 分区对齐模式：下一步先问要不要逐个核对，不核对就去底色，所以按钮不写「量格子」
     var gridsReady = false
     /// 镜像复制，交给容器做（板上的摆放要一起改）。只有分区对齐模式给：那边不一定经过「量格子」，
     /// 插件和镜像复制得在清单里标。nil = 不显示这两个按钮。
@@ -660,6 +660,7 @@ struct PartsListStepView: View {
         merged.rows = 0
         merged.cols = 0
         merged.cells = []
+        merged.beadMask = nil
         merged.gridConfirmed = nil
         // `isConnector` 刻意不清：它说的是「这块零件是干什么用的」，不是网格的一个状态
         // —— 两块插件合成一块还是插件。混着选的沿用第一块，用户在「量格子」那屏一眼
@@ -890,6 +891,7 @@ struct PartsListStepView: View {
         parts[index].rows = 0
         parts[index].cols = 0
         parts[index].cells = []
+        parts[index].beadMask = nil
         parts[index].gridConfirmed = nil
     }
 

@@ -1571,9 +1571,12 @@ struct PartsCellSizeStepView: View {
         c.originX = Double(phase.x)
         c.originY = Double(phase.y)
         let grid = PartsGrid(covering: parts[index].bounds, calibration: c)
+        let before = GridShape(parts[index])
         parts[index].gridRect = grid.rect
         parts[index].rows = grid.rows
         parts[index].cols = grid.cols
+        // 哪几格是豆子是按旧格线认的，判色前会按新格线重认
+        if GridShape(parts[index]).moved(from: before) { parts[index].beadMask = nil }
     }
 }
 

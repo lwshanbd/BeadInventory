@@ -15303,42 +15303,82 @@
         }
       }
     },
-    "无需再次核对零件？" : {
+    "跳过核对" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Skip checking pieces again?"
+            "value" : "Skip"
           }
         }
       }
     },
-    "所有零件均已按所在区域的网格对齐。" : {
+    "部分零件未能对齐网格" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "All pieces are aligned to the grid of their area."
+            "value" : "Some Pieces Not Aligned"
           }
         }
       }
     },
-    "有 %lld 个零件不在已划分的区域内，尚未对齐网格。" : {
+    "有 %lld 个零件未能自动对齐，请手动对齐。" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%lld pieces are outside the marked areas and not aligned to a grid yet."
+            "value" : "%lld pieces could not be aligned automatically. Please align them manually."
           }
         }
       }
     },
-    "核对" : {
+    "手动对齐" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Check"
+            "value" : "Align Manually"
+          }
+        }
+      }
+    },
+    "是否逐个核对零件？" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Check pieces one by one?"
+          }
+        }
+      }
+    },
+    "所有零件均已对齐网格。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "All pieces are aligned to the grid."
+          }
+        }
+      }
+    },
+    "有 %lld 个零件未按区域网格对齐，已单独自动对齐。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld pieces do not follow an area grid and were aligned automatically."
+          }
+        }
+      }
+    },
+    "逐个核对" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Check Each"
           }
         }
       }

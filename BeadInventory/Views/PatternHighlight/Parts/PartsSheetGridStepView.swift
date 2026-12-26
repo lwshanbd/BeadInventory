@@ -44,6 +44,8 @@ struct PartsSheetGridStepView: View {
         let block: PartsGridBlock
         /// 这个区切出来的全部零件。`parts` 是去掉跟前面的区重复的之后剩下的
         var found: [BeadPart]
+        /// 从存档拿回来的：`found` 里没有当时归了前面那些区的零件
+        var restored = false
         var parts: [BeadPart] = []
         var singles = 0
         /// 每个零件的豆子，一行里连着的合成一条（归一化）。画色块用
@@ -61,7 +63,7 @@ struct PartsSheetGridStepView: View {
     /// 正在拖选中那个区的哪个把手，和拖动中的框（归一化）。松手才写进 `blocks`
     @State private var resizing: Knob?
     @State private var liveRect: CGRect?
-    /// 这一趟里自动量出来、用户没有手动调过网格的区。只有它们改了框之后才重新量，
+    /// 这一屏打开之后自动量出来、用户没有手动调过网格的区。改了框只重新量它们和还没量出来的，
     /// 手动对好的网格不能因为改了一下框就被换掉。
     @State private var autoFitted: Set<UUID> = []
     @State private var canvasSize: CGSize = .zero
@@ -621,6 +623,7 @@ struct PartsSheetGridStepView: View {
 
     private func removeSelected() {
         guard let id = selected?.id else { return }
+        recutRestored(after: id)
         blocks.removeAll { $0.id == id }
         cutouts[id] = nil
         selectedId = blocks.first?.id
@@ -655,7 +658,9 @@ struct PartsSheetGridStepView: View {
 
     /// 两张网格铺满这个区，四个角上都差不到五分之一格
     private static func agrees(_ a: PartsGridCalibration, _ b: PartsGridCalibration, over rect: CGRect) -> Bool {
-        guard abs(a.cellWidth - b.cellWidth) < a.cellWidth * 0.02 else { return false }
+        // 格距差一点点，铺过去也可能差出整整一格，那时两头的格线照样对得上，中间是错开的
+        guard abs(a.cellWidth - b.cellWidth) * rect.width < a.cellWidth * a.cellWidth * 0.2,
+              abs(a.cellHeight - b.cellHeight) * rect.height < a.cellHeight * a.cellHeight * 0.2 else { return false }
         return [rect.minX, rect.maxX].allSatisfy { x in
             let line = a.snappedX(x)
             return abs(b.snappedX(line) - line) < a.cellWidth * 0.2
@@ -669,10 +674,12 @@ struct PartsSheetGridStepView: View {
 
     /// 上次切好、这次没动过的区，零件原样拿来用
     private func keepExisting() {
-        for block in keptBlocks where blocks.contains(block) && cutouts[block.id] == nil {
+        for (index, block) in keptBlocks.enumerated() where blocks.contains(block) && cutouts[block.id] == nil {
+            // 前面有区改过、还没重切就退出了，理由同 `recutRestored`
+            guard !keptBlocks[..<index].contains(where: { !blocks.contains($0) && $0.rect.intersects(block.rect) }) else { continue }
             let members = keptParts.filter { part in keptBlocks.first { $0.contains(part) }?.id == block.id }
             guard !members.isEmpty else { continue }
-            cutouts[block.id] = Cutout(block: block, found: members)
+            cutouts[block.id] = Cutout(block: block, found: members, restored: true)
         }
         resolveOverlaps()
     }
@@ -690,12 +697,22 @@ struct PartsSheetGridStepView: View {
             guard !Task.isCancelled else { return }
             // 只是框改大改小，框里原来的零件一格没变的话还用原来那份：名字、颜色、摆放都跟着它
             let known = keptParts + (cutouts[block.id]?.found ?? [])
+            recutRestored(after: block.id)
             cutouts[block.id] = Cutout(
                 block: block,
                 found: found.parts.map { part in known.first { Self.isSame($0, part) } ?? part },
                 singles: found.singles
             )
             resolveOverlaps()
+        }
+    }
+
+    /// 这个区改了或者删了：排在它后面、跟它原来的框叠着、又是从存档拿回来的区要重切。
+    /// 存档里没有它们让给这个区的零件，不重切就两边都没有了。
+    private func recutRestored(after id: UUID) {
+        guard let old = cutouts[id]?.block.rect, let index = blocks.firstIndex(where: { $0.id == id }) else { return }
+        for later in blocks[(index + 1)...] {
+            if let cutout = cutouts[later.id], cutout.restored, cutout.block.rect.intersects(old) { cutouts[later.id] = nil }
         }
     }
 
