@@ -1,0 +1,34 @@
+{
+  "cli_version": "0.7.7",
+  "checkpoint_id": "bf44b87a0c5f",
+  "strategy": "manual-commit",
+  "branch": "claude/web-pattern-import",
+  "checkpoints_count": 5,
+  "files_touched": [
+    "BeadInventory/Managers/BackupArchive.swift",
+    "BeadInventory/Managers/BackupManager.swift",
+    "BeadInventory/Managers/InventoryManager.swift",
+    "BeadInventory/Managers/PatternJSONImporter.swift",
+    "BeadInventory/Models/BeadPartsSheet.swift",
+    "BeadInventory/Views/PatternHighlight/Parts/PartsCellSizeStepView.swift",
+    "BeadInventory/Views/PatternHighlight/Parts/PartsListStepView.swift",
+    "BeadInventory/Views/PatternHighlight/Parts/PartsSheetFlowView.swift",
+    "BeadInventoryTests/PatternJSONImporterTests.swift",
+    "BeadInventoryTests/WebPatternBackupTests.swift"
+  ],
+  "sessions": [
+    {
+      "metadata": "/bf/44b87a0c5f/0/metadata.json",
+      "transcript": "/bf/44b87a0c5f/0/full.jsonl",
+      "content_hash": "/bf/44b87a0c5f/0/content_hash.txt",
+      "prompt": "/bf/44b87a0c5f/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 62,
+    "cache_creation_tokens": 197240,
+    "cache_read_tokens": 7463288,
+    "output_tokens": 28700,
+    "api_call_count": 25
+  }
+}
