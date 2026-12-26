@@ -1,12 +1,82 @@
 {
   "sourceLanguage" : "zh-Hans",
   "strings" : {
+    "3D 视图" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "3D View"
+          }
+        }
+      }
+    },
     "两种识别方式" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Two Ways to Scan"
+          }
+        }
+      }
+    },
+    "取消选中" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deselect"
+          }
+        }
+      }
+    },
+    "图纸未能保存，请稍后再试。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn’t save the pattern. Please try again later."
+          }
+        }
+      }
+    },
+    "无法读取这份图纸数据。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn’t read this pattern file."
+          }
+        }
+      }
+    },
+    "暂不支持这份图纸数据的版本或色号体系。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This pattern’s version or color system isn’t supported yet."
+          }
+        }
+      }
+    },
+    "未命名图纸" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Untitled Pattern"
+          }
+        }
+      }
+    },
+    "点按零件查看它在哪块板上" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tap a part to see which board it’s on"
           }
         }
       }
@@ -127,6 +197,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Recognition can make mistakes. Swipe left on any row to edit, change brand, or delete it, then save as a plan or deduct from stock."
+          }
+        }
+      }
+    },
+    "还原视角" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reset View"
           }
         }
       }
@@ -727,6 +807,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Couldn't save added pages"
+          }
+        }
+      }
+    },
+    "零件 %@ 的数据不完整，无法导入。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The data for part %@ is incomplete and can’t be imported."
           }
         }
       }

@@ -65,6 +65,7 @@ struct PartsAssemblyStepView: View {
     @State private var referenceLoading = false
     @State private var confirmDeleteReference = false
     @State private var referenceError: ReferenceError?
+    @State private var showsSpace = false
 
     private enum ReferenceError: Error, Identifiable {
         case unreadable, saveFailed, deleteFailed
@@ -115,6 +116,9 @@ struct PartsAssemblyStepView: View {
             Color.clear.alert(item: $referenceError) { error in
                 Alert(title: Text(error.message))
             }
+        }
+        .fullScreenCover(isPresented: $showsSpace) {
+            PartsSpaceView(parts: parts, boards: boards, colors: colorCache)
         }
         .task { await loadReference() }
         .navigationTitle("组装")
@@ -412,6 +416,12 @@ struct PartsAssemblyStepView: View {
                 Text("已组装 \(done)/\(parts.count)")
                     .font(.headline.monospacedDigit())
                 Spacer()
+                // 只有网站导入的图纸知道零件的立体位置
+                if parts.contains(where: { $0.space != nil }) {
+                    Button { showsSpace = true } label: { Label("3D 视图", systemImage: "cube") }
+                        .font(.subheadline)
+                        .buttonStyle(.bordered)
+                }
                 referenceButton
             }
             Text("点按图纸上的零件查看它在哪块板上")
@@ -484,6 +494,7 @@ struct PartsAssemblyStepView: View {
     private func thumbnail(_ board: PartsBoard, focus: Set<UUID>) -> some View {
         AssemblyBoardThumbnail(board: board, focus: focus, parts: parts,
                                partOrder: partOrder, colorCache: colorCache, mirrored: mirrored)
+            .patternWatermark()
     }
 
     private var mirrorButton: some View {
