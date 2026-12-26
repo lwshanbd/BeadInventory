@@ -19,8 +19,17 @@ final class WebPatternBackupTests: XCTestCase {
     private var containers: [ModelContainer] = []
     private weak var previousHistoryOwner: InventoryManager?
 
+    /// 恢复备份会改 App 自己的设置和恢复日志，而测试就跑在模拟器里那份 App 上。
+    /// 跑完原样放回去，不然平时用的进货记录就被清掉了。
+    private static let touchedKeys = ["purchaseRecords", "currentBrandId", "hasExistingData"]
+    private var savedDefaults: [String: Any] = [:]
+    private var savedJournal: Data?
+    private let journalURL = URL.applicationSupportDirectory.appending(path: "BackupState/restore_journal.json")
+
     override func setUp() async throws {
         try await super.setUp()
+        savedDefaults = UserDefaults.standard.dictionaryWithValues(forKeys: Self.touchedKeys).filter { !($0.value is NSNull) }
+        savedJournal = try? Data(contentsOf: journalURL)
         directory = FileManager.default.temporaryDirectory.appendingPathComponent("web-backup-\(UUID())")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         // 不换的话会往模拟器真实库里写历史，理由同 `PartsSheetUsageSyncTests`
@@ -34,6 +43,8 @@ final class WebPatternBackupTests: XCTestCase {
         HistoryManager.shared.inventoryManager = previousHistoryOwner
         await HistoryManager.shared.loadTask?.value
         containers = []
+        for key in Self.touchedKeys { UserDefaults.standard.set(savedDefaults[key], forKey: key) }
+        if let savedJournal { try savedJournal.write(to: journalURL) } else { try? FileManager.default.removeItem(at: journalURL) }
         try? FileManager.default.removeItem(at: directory)
         try await super.tearDown()
     }
@@ -101,5 +112,15 @@ final class WebPatternBackupTests: XCTestCase {
         XCTAssertNil(other.fetchProjectThumbnailData(for: web))
         XCTAssertEqual(other.projects.first { $0.id == web }?.beadUsage.map(\.quantity), [3])
         XCTAssertNotNil(other.fetchProjectPartsSheet(for: own))
+
+        // 新设备再备份一次，拿回原来那台恢复：图纸不能被清掉
+        let second = try await BackupArchiveWriter.write(
+            snapshot: .init(projects: other.projects, brands: [], brandStocks: [], customColors: [],
+                            purchaseRecords: [], currentBrandId: nil, appVersion: "test"),
+            imageLoader: try XCTUnwrap(other.imageLoader), to: directory, archiveName: "second"
+        )
+        try BackupArchiveReader.apply(try BackupArchiveReader.validate(archiveAt: second), to: manager)
+        XCTAssertEqual(manager.fetchProjectPartsSheet(for: web)?.ownerQQ, "123456789")
+        XCTAssertNotNil(manager.fetchProjectThumbnailData(for: web))
     }
 }

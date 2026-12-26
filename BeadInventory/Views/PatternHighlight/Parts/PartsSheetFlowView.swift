@@ -581,6 +581,9 @@ struct PartsSheetFlowView: View {
         if case .loaded(let sheet) = loaded {
             legacyFinishedAt = sheet.finishedAt
             ownerQQ = sheet.ownerQQ
+        } else if case .unreadable = loaded {
+            // 用户可能会点「重新开始」盖掉这份数据，水印得接着留
+            ownerQQ = BeadPartsSheet.ownerQQ(in: inventoryManager.fetchProjectPartsSheetData(for: id))
         }
         let finish = await PatternFinishLoader.load(id, mode: .parts, ownLegacy: legacyFinishedAt, using: inventoryManager)
         guard !Task.isCancelled else { return }

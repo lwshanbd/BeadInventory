@@ -321,7 +321,7 @@ enum BackupArchiveWriter {
             let blobs = try await imageLoader.blobs(for: project.id)
 
             // 网站图纸：封面、列表小图、网格、零件都是图纸内容，一样都不写。成品照是用户自己拍的，照留。
-            let isWebPattern = Self.isWebPattern(blobs.partsSheetData)
+            let isWebPattern = BeadPartsSheet.ownerQQ(in: blobs.partsSheetData) != nil
             if isWebPattern { archived.isWebPattern = true }
 
             if !isWebPattern, let data = blobs.thumbnail {
@@ -501,14 +501,6 @@ enum BackupArchiveWriter {
         }
         return entries.filter { $0.pathExtension == directoryExtension }
             .sorted { $0.lastPathComponent > $1.lastPathComponent }
-    }
-
-    /// 这份零件数据是不是网站图纸（见 `BeadPartsSheet.ownerQQ`）。只解这一个字段：
-    /// 别的设备用更新的版本写的数据，整份解可能解不开，那时会被当成普通图纸写进归档。
-    private static func isWebPattern(_ partsSheetData: Data?) -> Bool {
-        struct Owner: Decodable { let ownerQQ: String? }
-        guard let partsSheetData else { return false }
-        return (try? JSONDecoder().decode(Owner.self, from: partsSheetData))?.ownerQQ != nil
     }
 
     /// 写一个二进制条目并返回其引用(含 sha256)。
@@ -1119,7 +1111,21 @@ extension BackupArchiveReader {
             }
 
             // 网站图纸的归档里没有图纸，这不表示用户清掉了它。这台设备上要是还有，就原样留着。
-            let keepsPattern = p.isWebPattern == true
+            //
+            // 归档没写 `isWebPattern` 时还要看本机：图纸恢复到新设备上只剩豆子用量，
+            // 新设备再备份一次，写归档时已经认不出它是网站图纸了。
+            // 本机这份读不出来也留着，不能把一次读失败变成清空。
+            let keepsPattern: Bool
+            if p.isWebPattern == true {
+                keepsPattern = true
+            } else if p.partsSheet == nil {
+                switch manager.fetchProjectPartsSheetDataResult(for: p.id) {
+                case .success(let local): keepsPattern = BeadPartsSheet.ownerQQ(in: local) != nil
+                case .failure: keepsPattern = true
+                }
+            } else {
+                keepsPattern = false
+            }
 
             // 单条调用 —— 见方法注释里关于 OOM 形状的说明。
             //
@@ -1128,7 +1134,8 @@ extension BackupArchiveReader {
             // 所有 row 重取图）。循环结束后统一刷一次，见下方。
             let result = manager.restoreProjectBlobsFromBackup([(
                 id: p.id,
-                thumbnail: keepsPattern ? manager.fetchProjectThumbnailData(for: p.id) : thumbnail,
+                thumbnail: thumbnail,
+                thumbnailProvided: !keepsPattern,
                 finishedImage: finished,
                 patternGridData: gridData,
                 // 本格式**总是**如实表达 patternGrid 的有无：
@@ -1136,7 +1143,7 @@ extension BackupArchiveReader {
                 // （不动 store 旧值），那是兼容妥协，不是本格式该继承的行为。
                 patternGridProvided: !keepsPattern,
                 partsSheetData: partsData,
-                // 与 patternGrid 同理：本格式总是如实表达有无，所以恒为 true。
+                // 与 patternGrid 同理：除了要保留的网站图纸，本格式总是如实表达有无。
                 partsSheetProvided: !keepsPattern,
                 displayThumbnail: display,
                 displayThumbnailProvided: !keepsPattern,

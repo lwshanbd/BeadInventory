@@ -136,10 +136,13 @@ struct PatternJSONDocument {
             file.colorChart.manualLabels.compactMap { $0.count == 2 ? ($0[0], $0[1]) : nil },
             uniquingKeysWith: { $1 }
         )
-        modelGap = file.colorChart.stitchGapCells ?? 3
+        modelGap = min(max(0, file.colorChart.stitchGapCells ?? 3), 100)
         let stem = ((file.sourceFileName ?? "") as NSString).deletingPathExtension
         name = stem.isEmpty ? String(localized: "未命名图纸") : stem
     }
+
+    /// 坐标、图纸长宽都不该超过它（格）。正常的作品在几百以内。
+    private static let maxExtent = 10_000
 
     // MARK: 拼成图纸
 
@@ -160,6 +163,7 @@ struct PatternJSONDocument {
         var top = 1   // 图纸四周留一格空白
         var width = 0
         var band = 0
+        var area = 0
 
         for (modelIndex, model) in models.enumerated() {
             // 几个模型各有各的坐标，都从 0 开始，3D 视图里横着错开
@@ -173,13 +177,33 @@ struct PatternJSONDocument {
             let palette = model.voxModel.palette
             let swatch = palette.map(matcher.match)
             var used = Set<String>()
+            // 同一个 id 出现两次，上面的字典只留得下一个，另一个就悄悄没了
+            if parts.count != model.parts.count {
+                var seen = Set<String>()
+                let repeated = model.parts.first { !seen.insert($0.id).inserted }
+                throw PatternJSONImportError.badPart(repeated?.name ?? "")
+            }
+            // 尺寸先查一遍再用。离谱的数值会让下面的加法溢出，或者一口气要几个 GB 内存，都是直接闪退。
+            let limit = 0...Self.maxExtent
+            for place in model.layout.parts {
+                guard limit.contains(place.layoutX), limit.contains(place.layoutY),
+                      limit.contains(place.width), limit.contains(place.height) else {
+                    throw PatternJSONImportError.badPart(parts[place.partId]?.name ?? place.partId)
+                }
+                area += place.width * place.height
+            }
+            guard area <= PatternSheetRenderer.maxCells,
+                  palette.allSatisfy({ color in [color.r, color.g, color.b].allSatisfy((0...255).contains) }) else {
+                throw PatternJSONImportError.unreadable
+            }
 
             for group in model.groups.sorted(by: { $0.order < $1.order }) {
                 for id in group.partIds {
                     guard let part = parts[id], let place = places[id], !part.voxelKeys.isEmpty else {
                         throw PatternJSONImportError.badPart(parts[id]?.name ?? id)
                     }
-                    used.insert(id)
+                    // 同一个零件列了两次会多出一份，豆子也跟着多算
+                    guard used.insert(id).inserted else { throw PatternJSONImportError.badPart(part.name) }
                     let points = part.voxelKeys.compactMap(Point.init(key:))
                     guard points.count == part.voxelKeys.count,
                           let projection = Self.projection(for: group.angle, points: points,
@@ -215,6 +239,7 @@ struct PatternJSONDocument {
 
         let cols = width + 2
         let rows = top - modelGap + 1
+        guard cols * rows <= PatternSheetRenderer.maxCells else { throw PatternJSONImportError.unreadable }
         let calibration = PartsGridCalibration(cellWidth: 1 / Double(cols), cellHeight: 1 / Double(rows))
         let parts = flats.map { flat -> BeadPart in
             let partCols = flat.cells[0].count
@@ -263,7 +288,7 @@ struct PatternJSONDocument {
         /// `"131,1,169"`
         init?(key: String) {
             let values = key.split(separator: ",").compactMap { Int($0) }
-            guard values.count == 3 else { return nil }
+            guard values.count == 3, values.allSatisfy((-PatternJSONDocument.maxExtent...PatternJSONDocument.maxExtent).contains) else { return nil }
             self.init(x: values[0], y: values[1], z: values[2])
         }
     }
@@ -503,6 +528,8 @@ enum PatternSheetRenderer {
     /// 底色。不能用白色，白色是一种豆子（H2）。
     static let paperHex = "EAF6FB"
     private static let maxPixels = 36_000_000.0
+    /// 每格最少画 4 个像素，再多就超过 `maxPixels` 了
+    static let maxCells = Int(maxPixels) / 16
 
     private static func cellSide(cols: Int, rows: Int) -> CGFloat {
         let fitting = (maxPixels / Double(max(1, cols * rows))).squareRoot().rounded(.down)

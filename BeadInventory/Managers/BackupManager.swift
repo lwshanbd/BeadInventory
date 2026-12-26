@@ -866,6 +866,7 @@ class BackupManager {
             let parts = partsById[project.id] ?? (data: nil, provided: false)
             return (id: project.id,
                     thumbnail: project.thumbnail,
+                    thumbnailProvided: true,
                     finishedImage: project.finishedImage,
                     patternGridData: grid.data,
                     patternGridProvided: grid.provided,

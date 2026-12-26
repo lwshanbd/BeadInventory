@@ -255,6 +255,7 @@ struct BeadPart: Identifiable, Codable, Equatable, Sendable {
     var beadMask: [String]?
 
     /// 这个零件在立体作品里的位置，给 3D 视图用。只有网站导入的零件有，见 `PartSpace`。
+    /// 按格子算出来的：改框、挪格线、合并的地方要跟 `beadMask` 一起清掉，清掉后不在 3D 里显示。
     /// **Optional 是为了老数据**（理由同 `gridConfirmed`）。
     var space: PartSpace?
 
@@ -536,6 +537,19 @@ struct BeadPartsSheet: Codable, Equatable, Sendable {
     /// nil = 用户自己扫描的图纸。Optional 也是为了老数据（理由见 `boards`）。
     var ownerQQ: String?
     var lastUpdatedAt: Date
+
+    /// 只从存档里取 `ownerQQ`。别的设备用更新的版本写的数据，整份解可能解不开，
+    /// 那时也得认得出这是网站图纸，不然水印会丢、图纸会被写进备份。
+    static func ownerQQ(in data: Data?) -> String? {
+        struct Owner: Decodable { let ownerQQ: String? }
+        guard let data else { return nil }
+        do {
+            return try JSONDecoder().decode(Owner.self, from: data).ownerQQ
+        } catch {
+            AppLogger.shared.error("PartsSheet", "owner_decode_failed", metadata: ["error": "\(error)"])
+            return nil
+        }
+    }
 
     init(
         roi: CGRect,
