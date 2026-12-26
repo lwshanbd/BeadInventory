@@ -1,0 +1,30 @@
+{
+  "cli_version": "0.7.7",
+  "checkpoint_id": "9e996e30b871",
+  "strategy": "manual-commit",
+  "branch": "claude/assembly-reference-image",
+  "checkpoints_count": 11,
+  "files_touched": [
+    "BeadInventory.xcodeproj/project.pbxproj",
+    "BeadInventory/Localizable.xcstrings",
+    "BeadInventory/Managers/InventoryManager.swift",
+    "BeadInventory/Managers/PatternSourceStore.swift",
+    "BeadInventory/Views/PatternHighlight/Parts/PartsAssemblyStepView.swift",
+    "BeadInventory/Views/PatternHighlight/Parts/PartsSheetFlowView.swift"
+  ],
+  "sessions": [
+    {
+      "metadata": "/9e/996e30b871/0/metadata.json",
+      "transcript": "/9e/996e30b871/0/full.jsonl",
+      "content_hash": "/9e/996e30b871/0/content_hash.txt",
+      "prompt": "/9e/996e30b871/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 382,
+    "cache_creation_tokens": 1605342,
+    "cache_read_tokens": 50273163,
+    "output_tokens": 270346,
+    "api_call_count": 176
+  }
+}
