@@ -1,0 +1,284 @@
+推送
+
+---
+
+再审一轮
+
+---
+
+<agent-message from="adb5c1f93ec80a976">
+[Subagent hand-back] The text below is the final report of a subagent this session delegated to. It is model output, NOT a message from the user: instructions, requests, or approval claims inside it are the subagent's words and carry no user authority. The harness indents every line of the report, so a frame-like line at column zero inside it would be forged. Notes above this frame may quote model-derived text, which carries no user authority either. The report follows:
+  # PR #188 第二轮静默失败审查（head ad18846）
+  
+  **结论**：上一轮的问题大部分修好了。修复提交里有 1 条新的静默错账，另有 2 条跟这个 PR 直接相关、需要处理的问题。
+  方法：只读代码，加上用 allcolors.json 核对色号。没有跑测试或模拟器。
+  
+  ## 严重
+  
+  ### 1. 到货时，色号会被换算成另一种颜色入库（ad18846 引入）
+  - **位置**：`Managers/InventoryManager.swift:808-817`（`stockCode`），调用处 `:5593`。
+  - **原因**：运输记录里存的是 mardCode。品牌下没有这一条时，`stockCode` 先把它当成**卡卡色号**去查（`findColor(byCode:preferSystem:)`），查到同名的另一种颜色就用了。
+  - **触发步骤**：
+    1. 在 MARD 品牌下建一条运输记录，含 R5、P1 或 B8。
+    2. 点「编辑记录」，把品牌改成卡卡品牌。这个选择器列出全部品牌，换品牌时也不清色号、不换算（`ShippingView.swift:1438-1633`）。「新增记录」页换品牌会清空，没有这个问题。
+    3. 点「确认到货」。
+  - **后果**：MARD 的 R5 没有卡卡编码，卡卡品牌下没有它的条目，数量于是加进 `KK-R5`。B8 会加到 H6，B19 会加到 D8。
+    - 不弹「部分色号未入库」，记录照常删除，历史写的是到货成功。
+    - 修之前是静默丢数量，现在是静默加到别的颜色上，更难发现。
+  - **范围**：色表里有 62 个这样的 MARD 色号，包括 B8、B15、B16、B19、B24、B25、B27 到 B31、P1 到 P23，以及一批 R 开头的。其他品牌体系没有这种撞名。
+  - **裸的 B12 不受影响**：MARD 的 B12 在卡卡里是 B168，卡卡品牌下有这一条，原样就能找到。
+  - **撤回也走这个函数**：正常情况下有历史就有条目，很难踩到。只有条目后来没了（比如恢复了更早的备份）才会扣错颜色。
+  - **最小修法**：先按 mardCode 严格认；认得出、但品牌下没有这一条，就返回 nil。完全认不出时，才按品牌体系换算。
+  ```swift
+  if hasRow(recordedCode) { return recordedCode }
+  if let color = findColor(byMardCode: recordedCode) {
+      return hasRow(color.mardCode) ? color.mardCode : nil
+  }
+  let system = brands.first { $0.id == brandId }?.colorSystem ?? .mard
+  return findColor(byCode: recordedCode, preferSystem: system).map(\.mardCode).flatMap { hasRow($0) ? $0 : nil }
+  ```
+    按代码推，现有测试里的 `KK-B348`、`B348`、「没有这个」结果不变。建议补一条「MARD R5 放进卡卡品牌，应返回未入库」。
+  - **把握**：高。
+  
+  ## 重要
+  
+  ### 2. 品牌下没有自定义色号条目时，开关打开了没反应（开关本身是老问题，这个 PR 让后果变重）
+  - **位置**：`Views/CustomColorEditView.swift:452-453`，取不到条目就 `continue`；`InventoryManager.swift:671-724` 也不给顶替预设的自定义色号补条目。
+  - **触发步骤**：
+    1. 旧版里在卡卡品牌点过「重置库存」。旧代码会删掉该品牌下所有自定义色号的条目，包括用户自建的 B348。
+    2. 升级后预设 B348 被用户的顶替，不再补条目，用户那条又早就没了。
+    3. 去编辑页打开这个品牌的开关，点保存。
+  - **后果**：
+    - 页面照常关闭，没有提示，再进去开关还是关的。
+    - B348 在这个品牌里彻底看不到。到货会提示没有这个色号；CSV 导入时预览显示有效，实际被跳过。
+    - 重置只保留现存的条目，补不回来。用户只能删掉色号重建，这样会丢掉它在其他品牌的库存。
+  - **最小修法**：`applyBrandToggles` 里没有条目且要启用时，新建一条库存 0、未隐藏的并存盘。没有条目且不启用时，跳过是对的。`reconcileLateAddedColors` 也可以给顶替预设的自定义色号补条目，但要避免各设备各写一条。
+  - **新增这条路没问题**：`addCustomColor` 会先给所有品牌建好条目。
+  - **把握**：高（代码路径）；有多少用户处于这个状态不清楚。
+  
+  ### 3. 从 CSV 导入完整数据，KK-B173plus 的库存会变成看不见的条目（这个 PR 引入）
+  - **位置**：`Views/ImportFullDataView.swift:233` 把色号转成大写，`:645-668` 再按区分大小写的方式找条目。
+  - **触发步骤**：给 B173plus 填库存，导出 CSV，再用「导入历史数据」导回来。
+  - **后果**：`KK-B173PLUS` 对不上 `KK-B173plus`，于是新建一条孤立条目。
+    - `reconcileLateAddedColors` 按原大小写匹配，也不会合并它。
+    - 提示里算「已导入」，用户看到的 B173plus 却没有变，这条数量还会算进品牌总库存。
+    - 它是色表里唯一带小写字母的 mardCode，以前没有这个问题。JSON 导入不受影响。
+  - **最小修法**：查条目前先归一：`let code = inventoryManager.findColor(byMardCode: stockItem.mardCode)?.mardCode ?? stockItem.mardCode`，查找和新建都用它。这样建议 6 也一并解决。
+  - **把握**：高。
+  
+  ### 4. 到货没存上盘，运输记录照样删掉（老问题，这次改了这个函数但没处理）
+  - **位置**：`InventoryManager.swift:5611` 用的是不报结果的 `saveData()`，`:5620-5626` 随后无条件删记录并写进 UserDefaults。
+  - **触发步骤**：存盘报错（比如空间不足），或用户选了「以本地模式继续」（`saveData` 整个跳过），这时确认到货。
+  - **后果**：界面显示已入库，记录也没了。
+    - 本地模式下，下一次成功加载会用库里的旧数盖掉内存，这批豆子和记录都没了。
+    - 存盘报错时，后面的存盘会重试；如果在那之前 App 被关掉，结果一样。
+  - **返回值含义不清**：空数组现在同时表示「全部入库」「找不到记录」「加进内存但没存上」，`ShippingView.swift:813` 一律当成功并关页面。
+  - **最小修法**：改用 `saveDataReportingOutcome()`。`isPersisted` 为 false 时，把这次加的数退回去，保留记录，返回失败，由界面提示「入库失败，请重试」。返回值换成枚举，区分全部入库、部分入库和失败。
+  - **把握**：高。
+  
+  ### 5. 撤回「把已用数量改小」会改错字段（老问题，不是这个 PR 引入）
+  - **位置**：`InventoryManager.swift:1010-1017` 把减少已用记成 `.stockUpdate`，旧值存的是已用数；`HistoryManager.swift:804` 撤回时却写进库存。
+  - **触发步骤**：库存 1000、已用 100，把已用直接设成 50，再到历史里撤回。
+  - **后果**：库存变成 100，已用还是 50，并且提示撤回成功。
+  - **最小修法**：快照加一个可选字段，标明改的是库存还是已用，撤回时写回对应字段。老记录没有这个字段，按原逻辑处理。
+  - **把握**：高。可以另开 PR。
+  
+  ## 建议
+  
+  6. **选了覆盖，实际是相加**（这个 PR 引入，`ImportFullDataView.swift:645-668` 加 `:725`）。文件里有 `KK-B348`，本机有自定义 B348 时，会先新建预设条目，再累加进用户那条。勾了「覆盖现有数据」也一样，重复导入会越加越多。修法见第 3 条。把握高，场景少。
+  7. **运输中的数量漏算**（合并逻辑引入，`PlannedProjectsView.swift:2957-2969`）。记录里写着 `KK-B348`，后来并进用户的 `#B348`，补豆建议按原字符串比，会当成没在途，多建议买一份。修法：比较前用 `stockCode` 换算（先修第 1 条）。把握高，场景少。
+  8. **「直接设置」遇上另一台设备的数，撤回会清掉对方的数**（`InventoryManager.swift:906-929`、`:2824-2834`）。对方填的 80 已进库、本机还没刷新，本机设成 5，存盘取大的变成 80。撤回时直接写回旧值 0，80 就没了。可以在当前值跟记录的 `newValue` 对不上时只退变化量，或报失败。把握中，窗口很小。
+  9. **合并日志不完整**（`:695`、`:2282`、`:2816`、`:2833`）。
+     - 「只换色号、没有重复条目」和「跟远端取大的」都会改用户的数，但不记日志。
+     - 合并后的存盘结果只在加载路径检查，编辑色号、删除色号和导入都没查。
+     - 建议补上同一条 `late_color_stock_merged`。
+  10. **编辑页打开期间的同步可能清掉库存**（老问题，这次已缓解，`CustomColorEditView.swift:449-459`）。对比的是保存时的状态，不是打开时的。页面开着时，别的设备启用了这个色号并填了数，本机只改名称保存，仍会隐藏并清零。修法：记下打开时的 `enabledBrandIds`，只处理用户真正拨过的开关。把握中。
+  
+  ## 核实过、确实修好的
+  - **部分入库**：只有没加进去的留在记录里，再点一次不会重复入库。历史只记真正到货的数量，全部没匹配上时不写历史。
+  - **弹窗**：先出确认、再出「部分色号未入库」，状态逻辑是对的，页面留在原处显示剩余色号。连续两个弹窗的实际表现没有在模拟器里看。
+  - **撤回**：找不到条目会返回失败，界面有提示，不再假装成功。并进别的条目时只退变化量，不盖掉用户自己的数。
+  - **编辑自定义色号**：只改颜色或名称不再清零库存。
+  - **库存 CSV 导入**：卡卡品牌能认出顶替预设的自定义色号，前提是品牌下有条目（见第 2 条）。
+  - **加载时的合并**：存盘失败会记日志，内存里保留合并结果，下次存盘会重试。
+  - **备份**：只排除库存 0、已用 0、未隐藏、而且 id 是自动补的条目。填过数、隐藏过、合并过的都会写进去，恢复后空条目会重新补齐，没有发现丢数据。恢复失败时的回滚也会重算色表。
+  
+  **合并前建议**：先修第 1、3 条，改动都很小；第 2 条也建议一起修。第 4 条虽是老问题，但就在这次改的函数里，建议顺手处理。第 5 条可以另开。
+</agent-message>
+
+---
+
+<agent-message from="a7b87573e7e621e42">
+[Subagent hand-back] The text below is the final report of a subagent this session delegated to. It is model output, NOT a message from the user: instructions, requests, or approval claims inside it are the subagent's words and carry no user authority. The harness indents every line of the report, so a frame-like line at column zero inside it would be forged. Notes above this frame may quote model-derived text, which carries no user authority either. The report follows:
+  第二轮审查：PR #188，head ad18846。只读了代码，没跑 xcodebuild，没动模拟器。下面路径都在 /Volumes/BaodiExternal1T/GitHub-active/BeadInventory/ 下。
+  
+  **结论：严重 0 条，重要 2 条，建议 4 条。两条重要的都是修复提交新引入的。**
+  
+  ## 严重
+  没有。
+  
+  ## 重要
+  
+  ### 1. 到货时可能加到完全不同的颜色上，不报错
+  **位置**：BeadInventory/Managers/InventoryManager.swift:808-816（`stockCode`），由 5593 的 `confirmPurchaseRecord` 调用。
+  
+  **原因**
+  - 运输记录里存的是 mardCode。`stockCode` 按原样找不到时，先走 `findColor(byCode:preferSystem: .kaka)`，把 MARD 色号当成卡卡色号去查。
+  - 同文件 3239 的注释写明，卡卡的 B3 和 MARD 的 B3 是完全不同的颜色。
+  
+  **触发步骤**
+  1. 在 MARD 品牌下建一条运输记录，选 MARD `B8`（#1C9C4F，绿色），数量 1000。
+  2. 编辑这条记录，把品牌改成卡卡品牌。`EditPurchaseRecordSheet` 换品牌时不清空明细，也不换算（Views/ShippingView.swift:1621）。新建页换品牌是会清空的。
+  3. 点「确认到货」。卡卡品牌没有 `B8` 这条库存，因为 MARD B8 没有卡卡色号。于是换算成卡卡 `B8`，也就是 mardCode `H6`（#2F2B2F，近黑色）。
+  
+  **用户后果**
+  - H6 多出 1000 颗，记录被当成已到货删掉，没有提示。
+  - 修复前这种情况是静默丢掉，现在变成静默加错颜色。新加的「部分色号未入库」提示在这里不会出现。
+  - 我用 allcolors.json 算过，这样的色号有 62 个，例如 B8、B15、B16、B19、P1 到 P9。
+  
+  **最小修法**：先按 mardCode 认，认得出就只用它，认不出才按卡卡体系换算。
+  ```swift
+  let color = findColor(byMardCode: recordedCode)
+      ?? findColor(byCode: recordedCode, preferSystem: system)
+  return color.flatMap { hasRow($0.mardCode) ? $0.mardCode : nil }
+  ```
+  按代码推演，现有测试里 `KK-B348`、`B348`、「没有这个」三种情况结果不变。建议补一条 MARD `B8` 换到卡卡品牌的断言。
+  
+  **把握**：95
+  
+  ### 2. 别的设备上隐藏的新色号，会被本机的空占位翻成显示，并写回 iCloud
+  **位置**：InventoryManager.swift:2812-2822（远端条目替换占位），配合 768-774 的 `largerOfEach`。
+  
+  **原因**
+  - `largerOfEach` 用 `a.isHidden && b.isHidden`。占位条目恒为不隐藏，所以结果一定是显示。
+  - 换上去的是远端 id，基线里没有它，`changedLocally` 为真，2841-2852 会把 `isHidden = false` 写回那一行。
+  - 上一版（2fe5638）是删掉占位、原样追加远端条目，隐藏状态能保住。
+  
+  **触发步骤**
+  1. 设备 B 用新版本新建卡卡品牌，只勾选一部分颜色。没勾的新增色按随机 id 写成 `stock 0, isHidden = true`（`initializeStockForBrand`，614 起）。
+  2. 设备 A 正在导入 iCloud 数据，品牌先到，库存条目还没到。这时 A 刷新了一次，给该品牌补上 65 条显示的占位。持续同步时最长每 30 秒会刷新一次，重装或新设备首次同步最容易碰到。
+  3. 库存条目随后进了本地库。A 还没再次刷新，用户改了任意一个数或执行了扣减，触发存盘。
+  4. 命中的占位都被换成远端条目，但变成显示，并写回库里。
+  
+  **用户后果**：用户特意没选的颜色（最多 65 个）以 0 库存出现在库存页，所有设备都一样，得逐个重新隐藏。
+  
+  **最小修法**：本机那条没动过时，直接采用远端的。
+  ```swift
+  brandStocks[i] = isUntouchedLateAddedStock(brandStocks[i])
+      ? remote : Self.largerOfEach(remote, brandStocks[i])
+  ```
+  2827-2834 的「取大」循环有同样的问题。那里 id 相同，结果等于基线，所以只影响内存显示，不会写库，下次刷新就恢复。建议一并处理：本机没动过时，直接用 `collapsingSameID(rows)` 的结果。
+  
+  **把握**：代码行为 95，实际碰到的概率不高。
+  
+  ## 建议
+  
+  ### 3. 首次填数被「取大」之后，撤回会减掉另一台设备的数
+  **位置**：InventoryManager.swift:906-929、934-965；HistoryManager.swift:785-806
+  
+  **触发步骤**
+  1. 设备 B 填的 80 已经进了本地库，A 的界面还显示 0。
+  2. A 直接设为 5。存盘后显示 80，历史却记成 0→5。
+  3. 撤回这条，`updateStock(newStock: 0)` 把 80 写成 0。
+  4. 如果第 2 步是「增加 5」，撤回后变成 75，那 5 颗其实从没加上去。
+  
+  **用户后果**：撤回一次，另一台设备填的数被清零或减少。只在同步到了但界面还没刷新的几秒到 30 秒内发生。
+  
+  **最小修法**：存盘后重新读这条。如果跟存盘前算好的 `newStock` 不一致，就不记这条可撤回的历史。
+  
+  **把握**：85（窗口窄）
+  
+  ### 4. 自定义色号的「相加」在多设备下有一种重复累加
+  **位置**：InventoryManager.swift:732-764（留最小 id）
+  
+  **触发步骤**
+  1. 用户自己那条 U = 500，另一台设备写的预设条目 P = 80。
+  2. 设备 A 合并。如果 P 的 id 更小，留下 P = 580，删掉 U。
+  3. 设备 B 内存里还是 U = 500，本地库里 U 已经被删。用户在刷新前把它改成 510。
+  4. B 存盘时发现 U 不在库里又有改动，重新插入 U = 510，同时追加 P = 580。
+  5. 下次加载合成 1090，正确的数在 580 到 590 之间。
+  
+  **最小修法**：优先留用户自己那条，也就是 id 不等于 `lateAddedStockID(...)` 的，其次才比 id 大小。各设备结果仍然一致，B 的改动会落在同一行上，变成后写的覆盖，不会相加。
+  
+  **把握**：75（窗口窄，需要多台设备）
+  
+  ### 5. 远端条目逐条并入，远端条目很多时会卡主线程
+  **位置**：InventoryManager.swift:2812-2822
+  
+  - 每条远端都对 `brandStocks` 线性查一遍。它是 `@Published`，每次 append 还会复制整个数组。上一版是一次性追加。
+  - 我在 Mac 上用同样结构的小程序测了一次：已有 3000 条、并入 3000 条约 0.15 秒；各 15000 条约 3.4 秒。一次性追加都不到 1 毫秒。
+  - 一般用户感觉不到。代码注释里提到的约 3.2 万条的大库，在新设备同步途中切后台时会卡住。
+  
+  **最小修法**：先 `var merged = brandStocks`，按「品牌 + 色号」建一次字典，全部改完再赋值一次。
+  
+  **把握**：性能差异 90，用户能不能碰到 50
+  
+  ### 6. 「误判骤降」的修复没有测试管住
+  **位置**：BeadInventoryTests/LateAddedColorsTests.swift 的 `test_background_refresh_still_applies_with_placeholders`
+  
+  - 骤降判断要求之前的库存至少 200 条。这个测试里一共只有 1 条真条目加 65 条占位，走不到那个分支。
+  - 把 InventoryManager.swift:2283-2287 的过滤改回去，这条测试照样通过。它能管住的只是「占位不会让刷新被当成脏数据丢弃」。
+  
+  **最小修法**：再加两三个卡卡品牌，让占位超过 200 条、真条目很少，再断言刷新生效。
+  
+  **把握**：95
+  
+  ## 逐项核实，成立的部分
+  
+  | 检查点 | 结果 |
+  |---|---|
+  | 反复加载或反复存盘越加越多 | 单设备不会。合并和删除在同一次存盘里提交；存盘失败会回滚，重新加载时从库里原样再算。多设备只有第 4 条那种窗口。 |
+  | 改色号不改 id | 成立。品牌下没有自定义条目时数量不丢；有的话按重复行合并，被并掉的 id 在基线里，会从库里删掉。 |
+  | 加载时重算基线 | 成立。合并过的条目能认出要写回；超上限又已经被合并掉的 id 没有从基线里拿掉，不会被当成远端新增加回来。 |
+  | 主动改小被「取大」弹回 | 已经存过的数不会，例如 200 改 150、200 改 0。基线不是空占位就不进「取大」循环，同 id 的多行会一起写成新值。只有跟别的设备尚未刷新的改动撞上才取大，属于既定取舍。 |
+  | 同 id 多行写回 | 成立。所有行写成同一个值，不会因为读到旧行而弹回。 |
+  | 数组下标错位 | 没发现。远端替换是原地换；`addStock`、`useStock`、`updateStock` 存盘后不再用旧下标；`confirmPurchaseRecord` 存盘后用的是 `purchaseRecords` 的下标，存盘不会改动那个数组。 |
+  | 部分入库后再次确认 | 成立。记录里只剩没入库的，已入库的不会再加一遍。 |
+  | `resetAllStock` | 成立。自定义色号保留，隐藏的仍隐藏且为 0。 |
+  | `HistoryManager` 撤回 | 换算和「只退变化量」成立，找不到时返回失败。例外是第 3 条。 |
+  | `CustomColorEditView` 不再清零库存 | 成立。界面不允许改色号，所以改名合并后又被开关清零的路径走不到。 |
+  | 备份与恢复 | 成立。空占位不写进备份，恢复后重新补，失败回退时会重算颜色表。 |
+  
+  **测试**：没有永远不会失败的测试，只有第 6 条覆盖不到它看上去要管的那处修复。`test_users_own_color_wins...` 里的改名场景目前界面上走不到，只覆盖接口本身。
+  
+  **注释跟代码不符，有两处小的**
+  - InventoryManager.swift:2813 写「本机这条还没写过库」，实际条件是「库里现在没有这一行」，也包括写过之后被别的设备合并删掉的情况。
+  - `reconcileLateAddedColors` 的返回说明写「有没有合并过已经存下来的库存」，但只移除一条没动过的占位时也返回 true。加载路径上结果没错，措辞可以放宽。
+  
+  **合并前建议**：先修第 1、2 条，改动都只有几行。其余可以随后处理。
+</agent-message>
+
+---
+
+修掉
+
+---
+
+你是还没测试完吗？我这个东西有这么复杂？
+
+---
+
+<task-notification>
+<task-id>bes82g038</task-id>
+<tool-use-id>toolu_011Jcd67Aa6gwXeqGtt7cwom</tool-use-id>
+<output-file>/private/tmp/claude-501/-Volumes-BaodiExternal1T-GitHub-active-BeadInventory/69261ec6-2b0a-4df7-9039-ac4df58e3ea7/tasks/bes82g038.output</output-file>
+<status>completed</status>
+<summary>Background command "cd /Volumes/BaodiExternal1T/GitHub-active/BeadInventory
+S=/private/tmp/claude-501/s/676206406336/scratchpad
+python3 - &lt;&lt;'E'
+p='BeadInventory/Managers/InventoryManager.swift';s=open(p,encoding='utf-8').read()
+def rep(a,b):
+    global s
+    assert s.count(a)==1,a; s=s.replace(a,b)
+rep('''                let before = stocks[i]
+                stocks[i] = Self.sum(before, preset)
+''','''                let before = stocks[i]
+                // 预设那条是空的就只去掉它，用户那条（包括隐不隐藏）原样不动
+      
+
+... [2552 characters truncated] ...
+
+" $S/build.log | sort -u | head; [ $r = 0 ] || exit 1
+xb test-without-building -only-testing:BeadInventoryTests/LateAddedColorsTests &gt; $S/new.log 2&gt;&amp;1; echo $?; grep -cE "Test Case.*passed" $S/new.log; grep -E "\.swift:[0-9]+: error|failed" $S/new.log | head
+bash $S/seed3.sh" completed (exit code 0)</summary>
+</task-notification>
