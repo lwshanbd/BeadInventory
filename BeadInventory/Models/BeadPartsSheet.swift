@@ -103,6 +103,30 @@ struct PartsGridCalibration: Codable, Equatable, Sendable {
     }
 }
 
+/// 网格上的一格。行列从 `PartsGridCalibration` 记的那两条格线数起，可以是负的。
+struct SheetCell: Hashable, Sendable {
+    var row: Int
+    var col: Int
+}
+
+extension PartsGridCalibration {
+    /// 图纸上这一点落在哪一格
+    func cell(at point: CGPoint) -> SheetCell {
+        SheetCell(row: Int(((Double(point.y) - originY) / cellHeight).rounded(.down)),
+                  col: Int(((Double(point.x) - originX) / cellWidth).rounded(.down)))
+    }
+
+    func center(of cell: SheetCell) -> CGPoint {
+        CGPoint(x: originX + (Double(cell.col) + 0.5) * cellWidth, y: originY + (Double(cell.row) + 0.5) * cellHeight)
+    }
+
+    /// 从左上那一格到右下那一格围成的一块（归一化）
+    func rect(from first: SheetCell, to last: SheetCell) -> CGRect {
+        CGRect(x: originX + Double(first.col) * cellWidth, y: originY + Double(first.row) * cellHeight,
+               width: Double(last.col - first.col + 1) * cellWidth, height: Double(last.row - first.row + 1) * cellHeight)
+    }
+}
+
 // MARK: - 零件在全局网格上占的那块
 
 /// 某个零件落在全局网格上的整数格区域。
@@ -254,6 +278,11 @@ struct BeadPart: Identifiable, Codable, Equatable, Sendable {
     /// nil = 多零件模式的零件，或者还没补上、一颗豆子都没认出来的。**Optional 是为了老数据**（理由同 `gridConfirmed`）。
     var beadMask: [String]?
 
+    /// 占哪几格是用户在零件清单里改过的（合并、拆分、编辑格子，见 `PartsCellEdit`）。
+    /// 回「分区对齐」动了格子会从头切零件，改过的就没了，有这种零件时要先问一句。
+    /// **Optional 是为了老数据**（理由同 `gridConfirmed`）。
+    var handShaped: Bool?
+
     /// 这个零件在立体作品里的位置，给 3D 视图用。只有网站导入的零件有，见 `PartSpace`。
     /// 按格子算出来的：改框、挪格线、合并的地方要跟 `beadMask` 一起清掉，清掉后不在 3D 里显示。
     /// **Optional 是为了老数据**（理由同 `gridConfirmed`）。
@@ -279,6 +308,13 @@ struct BeadPart: Identifiable, Codable, Equatable, Sendable {
             mask[r].indices.filter { mask[r][$0] == Self.maskOther }.map { r * cols + $0 }
         }
         return found.isEmpty ? nil : Set(found)
+    }
+
+    /// 哪几格是它的豆子，`[行][列]`。判过色就看颜色（用户可能擦过、补过），没判过看切零件时认的。
+    /// 两样都没有时返回 nil。
+    var ownCells: [[Bool]]? {
+        if hasCells { return cells.map { $0.map(\.needsBead) } }
+        return maskCells?.map { $0.map { $0 == Self.maskBead } }
     }
 
     /// 图纸上这一点是不是这个零件的豆子

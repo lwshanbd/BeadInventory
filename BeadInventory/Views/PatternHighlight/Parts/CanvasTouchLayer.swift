@@ -37,6 +37,8 @@ struct CanvasTouchLayer: UIViewRepresentable {
     /// 两指中点 + 从这一次双指开始到现在的缩放倍数
     var onTwoFingerChanged: (CGPoint, CGFloat) -> Void
     var onTwoFingerEnded: () -> Void
+    /// 点了一下，没拖动。nil = 不管点按
+    var onTap: ((CGPoint) -> Void)?
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -50,8 +52,9 @@ struct CanvasTouchLayer: UIViewRepresentable {
         let two = UIPanGestureRecognizer(target: c, action: #selector(Coordinator.handleTwo(_:)))
         two.minimumNumberOfTouches = 2
         two.maximumNumberOfTouches = 2
+        let tap = onTap.map { _ in UITapGestureRecognizer(target: c, action: #selector(Coordinator.handleTap(_:))) }
 
-        for r in [one, pinch, two] {
+        for r in [one, pinch, two, tap].compactMap({ $0 }) {
             r.delegate = c
             view.addGestureRecognizer(r)
         }
@@ -98,6 +101,10 @@ struct CanvasTouchLayer: UIViewRepresentable {
             default:
                 break
             }
+        }
+
+        @objc func handleTap(_ r: UITapGestureRecognizer) {
+            parent?.onTap?(r.location(in: r.view))
         }
 
         @objc func handleTwo(_ r: UIGestureRecognizer) {

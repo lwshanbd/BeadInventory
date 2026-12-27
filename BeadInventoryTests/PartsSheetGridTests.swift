@@ -73,6 +73,53 @@ final class PartsSheetGridTests: XCTestCase {
         XCTAssertTrue(found.parts.allSatisfy(\.isGridConfirmed))
     }
 
+    /// 白豆子跟底色差不多，每五格一条红线，还压着水印。红线不能把零件切开，水印不能算豆子。
+    func testPaleBeadsSurviveRedLines() {
+        let size = CGSize(width: 420, height: 300), side = 20.0, corner = CGPoint(x: 40, y: 40)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        // 左边一块白的，中间挖掉一格；右边一块有颜色的
+        let art = ["##########..xxxx", "##########..xxxx", "###.######..xxxx", "##########..xxxx", "##########..xxxx", "##########..xxxx"]
+        let image = UIGraphicsImageRenderer(size: size, format: format).image { context in
+            UIColor(red: 0.93, green: 0.98, blue: 0.99, alpha: 1).setFill()
+            context.fill(CGRect(origin: .zero, size: size))
+            for (r, row) in art.enumerated() {
+                for (c, mark) in row.enumerated() where mark != "." {
+                    let rect = CGRect(x: corner.x + Double(c) * side, y: corner.y + Double(r) * side, width: side, height: side)
+                    (mark == "#" ? UIColor(white: 0.91, alpha: 1) : UIColor(red: 0.95, green: 0.6, blue: 0.97, alpha: 1)).setFill()
+                    context.fill(rect)
+                    if mark == "#" {
+                        ("H9" as NSString).draw(at: CGPoint(x: rect.minX + 4, y: rect.minY + 5), withAttributes: [
+                            .font: UIFont.systemFont(ofSize: 9), .foregroundColor: UIColor(white: 0.2, alpha: 1)])
+                    }
+                }
+            }
+            func mark(_ r: Int, _ c: Int) -> Bool { art.indices.contains(r) && (0..<16).contains(c) && Array(art[r])[c] != "." }
+            for r in 0...6 {
+                for c in 0..<16 where mark(r - 1, c) || mark(r, c) {
+                    (mark(r - 1, c) != mark(r, c) ? UIColor.black : r % 5 == 2 ? UIColor.red : UIColor(white: 0.3, alpha: 1)).setFill()
+                    context.fill(CGRect(x: corner.x + Double(c) * side, y: corner.y + Double(r) * side - 1, width: side, height: 2))
+                }
+            }
+            for c in 0...16 {
+                for r in 0..<6 where mark(r, c - 1) || mark(r, c) {
+                    (mark(r, c - 1) != mark(r, c) ? UIColor.black : c % 5 == 3 ? UIColor.red : UIColor(white: 0.3, alpha: 1)).setFill()
+                    context.fill(CGRect(x: corner.x + Double(c) * side - 1, y: corner.y + Double(r) * side, width: 2, height: side))
+                }
+            }
+            ("545136656" as NSString).draw(at: CGPoint(x: 60, y: 200), withAttributes: [
+                .font: UIFont.boldSystemFont(ofSize: 44), .foregroundColor: UIColor(white: 0.4, alpha: 0.35)])
+        }
+        let whole = CGRect(x: 0, y: 0, width: 1, height: 1)
+        let grid = PartsGridCalibration(cellWidth: side / 420, cellHeight: side / 300, originX: corner.x / 420, originY: corner.y / 300)
+        let found = PartsSheetGrid.extract(work: .whole(image), block: PartsGridBlock(rect: whole, calibration: grid), within: whole, page: 0)
+        XCTAssertEqual(found.parts.map(\.beadMask), [
+            ["1111111111", "1111111111", "1110111111", "1111111111", "1111111111", "1111111111"],
+            Array(repeating: "1111", count: 6),
+        ])
+        XCTAssertEqual(found.singles, 0)
+    }
+
     /// 合并、补框之后重新定格子：框里属于别的零件的豆子不能算进来，不然会多拼、多扣
     func testFillSkipsOtherParts() {
         let whole = CGRect(x: 0, y: 0, width: 1, height: 1), work = sheet()
@@ -99,6 +146,49 @@ final class PartsSheetGridTests: XCTestCase {
             let filled = PartsSheetGrid.fillMissingMasks(bare, all: bare, pages: PartsPages(single: work))
             XCTAssertEqual(filled.map(\.beadMask), found.map(\.beadMask))
             XCTAssertEqual(filled.map(\.gridRect?.width), found.map(\.gridRect?.width))
+        }
+    }
+
+    /// 画手一排一排贴上去，第二排比第一排错开了小半格。不用单独圈区，每个零件都得完整，框压在自己的格线上。
+    func testReadsRowsThatDriftedApart() throws {
+        let side = 20.0, size = CGSize(width: 400, height: 360), format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let corners = [CGPoint(x: 40, y: 40), CGPoint(x: 40, y: 208)]
+        let image = UIGraphicsImageRenderer(size: size, format: format).image { context in
+            UIColor.white.setFill()
+            context.fill(CGRect(origin: .zero, size: size))
+            for corner in corners {
+                for i in 0..<60 {
+                    let rect = CGRect(x: corner.x + Double(i % 12) * side, y: corner.y + Double(i / 12) * side, width: side, height: side)
+                    UIColor(red: 0.7, green: 0.85, blue: 0.95, alpha: 1).setFill()
+                    context.fill(rect)
+                    UIColor.black.setStroke()
+                    context.cgContext.stroke(rect, width: 1.5)
+                }
+            }
+        }
+        let whole = CGRect(x: 0, y: 0, width: 1, height: 1)
+        let grid = PartsGridCalibration(cellWidth: side / 400, cellHeight: side / 360, originX: 40 / 400, originY: 40 / 360)
+        let found = PartsSheetGrid.extract(work: .whole(image), block: PartsGridBlock(rect: whole, calibration: grid), within: whole, page: 0)
+        XCTAssertEqual(found.parts.map(\.beadMask), Array(repeating: Array(repeating: String(repeating: "1", count: 12), count: 5), count: 2))
+        for (part, corner) in zip(found.parts, corners) {
+            let rect = try XCTUnwrap(part.gridRect)
+            XCTAssertEqual(rect.minY * 360, corner.y, accuracy: 2)
+            XCTAssertEqual(rect.minX * 400, corner.x, accuracy: 2)
+        }
+    }
+
+    /// 框大一点小一点，量出来的都得是同一张网格。色号字和水印也有规律，不能被它们带偏。
+    func testFitDoesNotDependOnHowTheZoneIsDrawn() throws {
+        let work = sheet()
+        for rect in [CGRect(x: 0, y: 0, width: 1, height: 1), CGRect(x: 0.05, y: 0.02, width: 0.85, height: 0.8),
+                     CGRect(x: 0.09, y: 0.06, width: 0.6, height: 0.7)] {
+            let found = try XCTUnwrap(PartsSheetGrid.fit(work: work, rect: rect))
+            XCTAssertEqual(found.cellWidth * 340, cell, accuracy: 0.3)
+            // 在零件中间那一格，格线差不到十分之一格
+            let line = calibration.originX + 5 * calibration.cellWidth, row = calibration.originY + 3 * calibration.cellHeight
+            XCTAssertEqual(found.snappedX(line), line, accuracy: calibration.cellWidth * 0.1)
+            XCTAssertEqual(found.snappedY(row), row, accuracy: calibration.cellHeight * 0.1)
         }
     }
 
