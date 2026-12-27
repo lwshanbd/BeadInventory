@@ -22,13 +22,14 @@
 //  核对页把所有零件现有的格子加起来（`PartsColorReviewStepView.groups`），这里照抄这个数法，
 //  没有复制过零件时，用户在核对页看到几颗，计划就是几颗。复制了的话计划会多出那几份：
 //  各色号的颗数是拿来跟图纸上印的数对的，图纸上可没画多拼的那份
-//  （「去摆拼豆板」上的总数乘过份数，跟计划一致）。还没划网格的零件没有格子，两边都不算。
+//  （「去摆拼豆板」上的总数乘过份数，跟计划一致）。
 //
 //  ## 有零件等着重新判色时不算
 //
 //  「量格子」那屏重调一个零件的网格，会把它的格子清掉，回到核对页时再补判
 //  （`PartsSheetFlowView.classifyMissingParts`）。中间这段时间数出来缺一块，拿去改计划会少扣。
-//  所以只要有零件划好了网格却没有格子，这次就不给答案，计划保持原样。
+//  在清单里补零件、合并、改框也一样，格子要等走到判色才有。
+//  所以只要还有零件没有格子，这次就不给答案，计划保持原样。
 //
 
 import Foundation
@@ -56,7 +57,7 @@ enum PartsSheetUsage {
     ///
     /// 一个判过色的零件都没有、或者有零件等着补判色时返回 nil，理由见文件头。
     static func cellCounts(in sheet: BeadPartsSheet) -> [String: Int]? {
-        let awaitingJudgement = sheet.parts.contains { $0.rows > 0 && $0.cols > 0 && !$0.hasCells }
+        let awaitingJudgement = sheet.parts.contains { !$0.hasCells }
         guard !awaitingJudgement, sheet.parts.contains(where: \.hasCells) else { return nil }
         var counts: [String: Int] = [:]
         for part in sheet.parts {
