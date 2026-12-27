@@ -91,8 +91,10 @@ struct PartsListStepView: View {
     @State private var lassoStart: CGPoint?
     /// 这一圈画到一半变成了双指缩放，作废。
     @State private var lassoCancelled = false
-    /// 选中的这批已经分过组或复制过。再圈就是另起一批；没处理过的，再圈是往里加。
+    /// 选中的这批已经分过组或复制过。再圈、再点别的零件就是另起一批；没处理过的是往里加。
     @State private var selectionHandled = false
+    /// 刚点「镜像复制」多出一份的零件。紧接着点「取消复制」只撤这几个，选中里原来就有两份的不动。
+    @State private var justCopied: Set<UUID> = []
     @State private var showingFinishedConfirm = false
     /// 原图副本还在不在。拼好了删掉之后这一行就消失。
     @State private var sourceBytes = 0
@@ -170,7 +172,10 @@ struct PartsListStepView: View {
             Text("此零件已对齐的网格和核对过的颜色将被清除。")
         }
         // 换了选中就丢掉上一个零件没提交的预览，免得套到新零件头上。
-        .onChange(of: selection) { _, _ in boxPreview = nil }
+        .onChange(of: selection) { _, _ in
+            boxPreview = nil
+            justCopied = []
+        }
         // 换了一张图就从整张看起。正在补的零件也收掉：那个框是要画在上一张上的。
         .onChange(of: page) { _, _ in
             zoom = 1; lastZoom = 1
@@ -448,10 +453,13 @@ struct PartsListStepView: View {
             return
         }
         let outline = Path { $0.addLines(drawn); $0.closeSubpath() }
+        // 放大后手指常会划出画布，外面那些看不见的零件不算
+        let canvas = CGRect(origin: .zero, size: transform.size)
         let hits = parts.filter { part in
             guard part.pageIndex == page else { return false }
             let r = transform.screenRect(part.bounds)
-            return outline.contains(CGPoint(x: r.midX, y: r.midY))
+            let center = CGPoint(x: r.midX, y: r.midY)
+            return canvas.contains(center) && outline.contains(center)
         }
         guard let first = hits.first else { return }
         if selectionHandled { selection.removeAll() }
@@ -570,7 +578,9 @@ struct PartsListStepView: View {
         guard gridsReady else { return [:] }
         let palette: [Color] = [.purple, .green, .blue, .pink, .indigo, .mint]
         var colors: [BoardPartsGroup: Color] = [.connector: .brown]
-        for (index, name) in BoardPartsGroup.customNames(in: parts).enumerated() {
+        // 按组名排：`customNames` 按清单里谁先出现排，再分一组前面的颜色就全换了
+        let names = BoardPartsGroup.customNames(in: parts).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+        for (index, name) in names.enumerated() {
             colors[.custom(name)] = palette[index % palette.count]
         }
         return colors
@@ -769,9 +779,11 @@ struct PartsListStepView: View {
             if let onEditCopies {
                 Button {
                     if uncopied.isEmpty {
-                        onEditCopies(selection, .remove)
+                        onEditCopies(justCopied.isEmpty ? selection : justCopied, .remove)
+                        justCopied = []
                     } else {
                         onEditCopies(uncopied, .addMirrored)
+                        justCopied = uncopied
                     }
                     selectionHandled = true
                 } label: {
@@ -793,8 +805,13 @@ struct PartsListStepView: View {
     // MARK: - 编辑
 
     private func toggle(_ id: UUID) {
-        if selection.contains(id) { selection.remove(id) } else { selection.insert(id) }
+        if selection.contains(id) {
+            selection.remove(id)
+            return
+        }
+        if gridsReady, selectionHandled { selection.removeAll() }
         selectionHandled = false
+        selection.insert(id)
     }
 
     private func deleteSelected() {
@@ -830,6 +847,7 @@ struct PartsListStepView: View {
         remaining.append(merged)
         parts = Self.ordered(remaining, inserting: [merged.id])
         selection = [merged.id]
+        selectionHandled = false
     }
 
     /// 在图上拖一个框 = 补一个算法漏掉的零件。
@@ -857,6 +875,7 @@ struct PartsListStepView: View {
         // 下一步几乎总是微调这一个；早先画完不选中，是因为那时选中只能删除 / 合并，
         // 用不上还挡着看。现在要取消，点一下框内或底部的「取消选择」。
         selection = [newPart.id]
+        selectionHandled = false
         lastTappedOnImage = newPart.id
         // **画完一个就退出补零件状态。**
         //

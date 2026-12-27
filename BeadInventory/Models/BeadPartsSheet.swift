@@ -207,7 +207,7 @@ struct BeadPart: Identifiable, Codable, Equatable, Sendable {
     /// **Optional 是为了老数据**（理由同 `gridConfirmed`）。
     var copies: Int?
 
-    /// 复制出来的那份要镜像。在「量格子」那屏点「镜像复制」时记下，那时候板子多半还没排，
+    /// 复制出来的那份要镜像。在「量格子」或零件清单点「镜像复制」时记下，那时候板子多半还没排，
     /// 没有摆放可记。排板时按它决定还没摆的那份翻不翻（见 `PartsBoardPacker.missingMirrors`）；
     /// 摆上板之后以那一份的 `PartPlacement.mirrored` 为准，在板上翻过会写回这里
     /// （见 `PartCopyEdit.syncMirrors`）。

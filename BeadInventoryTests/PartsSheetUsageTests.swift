@@ -75,11 +75,11 @@ final class PartsSheetUsageTests: XCTestCase {
         XCTAssertNil(PartsSheetUsage.cellCounts(in: makeSheet(parts: [])))
     }
 
-    /// 还没划网格的零件没有格子，核对页不算它，这里也不算，也不挡着其它零件出结果。
-    func testUngriddedPartIsIgnoredLikeReviewScreen() {
+    /// 清单里改过框、合并过的零件还没重新判色，这时数出来少一块，不能拿去改计划。
+    func testUngriddedPartHoldsBackCounts() {
         let judged = makePart([["H7", "H7"]])
         let ungridded = BeadPart(rowBand: 0, bounds: .zero)
-        XCTAssertEqual(usage(of: makeSheet(parts: [judged, ungridded])), ["H7": 2])
+        XCTAssertNil(PartsSheetUsage.cellCounts(in: makeSheet(parts: [judged, ungridded])))
     }
 
     // MARK: - 任意色

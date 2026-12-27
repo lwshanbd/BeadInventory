@@ -1253,7 +1253,8 @@ struct PartsSheetFlowView: View {
         Task {
             await fillEditedParts()
             await fitPendingParts()
-            let failed = parts.filter { needsAlign($0) && $0.gridRect == nil }.count
+            // 只认确认过没有，不看 `gridRect`：「量格子」一打开就会写一张没对过的进去
+            let failed = parts.filter { needsAlign($0) }.count
             let saved = persist()
             if failed == 0 {
                 alignsPending = false
@@ -1307,6 +1308,8 @@ struct PartsSheetFlowView: View {
             parts[index].rows = grid.rows
             parts[index].cols = grid.cols
             parts[index].beadMask = nil
+            // 四边都压着线才会有结果，算对好了，手动对齐时不用再看它
+            parts[index].gridConfirmed = true
         }
         if !fitted.isEmpty { dirty = true }
     }

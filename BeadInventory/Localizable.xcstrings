@@ -971,6 +971,16 @@
         }
       }
     },
+    "共 %lld 份" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld copies"
+          }
+        }
+      }
+    },
     "圈选零件" : {
       "localizations" : {
         "en" : {
