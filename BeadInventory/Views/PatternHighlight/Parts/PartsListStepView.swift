@@ -201,7 +201,8 @@ struct PartsListStepView: View {
                             .frame(maxWidth: .infinity)
                         Divider()
                         VStack(spacing: 0) {
-                            partGrid(overlapping: overlapping)
+                            // 正盯着一个零件改格子时不能换选别的
+                            partGrid(overlapping: overlapping).allowsHitTesting(!editingCells)
                             footer
                         }
                         .frame(maxWidth: .infinity)
@@ -890,91 +891,95 @@ struct PartsListStepView: View {
 
     @ViewBuilder
     private var listFooter: some View {
-            if addingPart {
-                Text(gridsReady ? "拖拽绘制一个框，框内的格子将成为一个零件"
-                     : "在遗漏的区域拖拽绘制一个框；完成后会自动退出，以便移动图片继续添加")
-                    .font(.footnote)
-                    .foregroundStyle(Theme.ColorToken.Morandi.honey)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
-            } else if selection.isEmpty, circled == nil, !lassoing {
-                Text(gridsReady ? summary
-                     : "找到 \(parts.count) 个零件。点一下选中它，然后可以删除、合并、拆开或改名。\n两指捏合放大，单指拖动移动图片。")
-                    .font(.footnote)
-                    .foregroundStyle(Theme.ColorToken.Text.secondary)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
-            } else {
-                // 圈选时一个都没选也占着位置，只是藏起来：底部一变高，图就会缩小、挪位，下一圈会画偏
-                let nothing = selection.isEmpty && circled == nil
-                selectionControls
-                    .opacity(nothing ? 0 : 1)
-                    .allowsHitTesting(!nothing)
-                    .accessibilityHidden(nothing)
-                    .overlay {
-                        if nothing {
-                            Text("在图上圈出要选择的零件")
-                                .font(.headline)
-                                .foregroundStyle(Theme.ColorToken.Text.primary)
-                        }
+        if addingPart {
+            Text(gridsReady ? "拖拽绘制一个框，框内的格子将成为一个零件"
+                 : "在遗漏的区域拖拽绘制一个框；完成后会自动退出，以便移动图片继续添加")
+                .font(.footnote)
+                .foregroundStyle(Theme.ColorToken.Morandi.honey)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+        } else if selection.isEmpty, circled == nil, !lassoing {
+            Text(gridsReady ? summary
+                 : "找到 \(parts.count) 个零件。点一下选中它，然后可以删除、合并、拆开或改名。\n两指捏合放大，单指拖动移动图片。")
+                .font(.footnote)
+                .foregroundStyle(Theme.ColorToken.Text.secondary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+        } else {
+            // 圈选时一个都没选也占着位置，只是藏起来：底部一变高，图就会缩小、挪位，下一圈会画偏
+            let nothing = selection.isEmpty && circled == nil
+            selectionControls
+                .opacity(nothing ? 0 : 1)
+                .allowsHitTesting(!nothing)
+                .accessibilityHidden(nothing)
+                .overlay {
+                    if nothing {
+                        Text("在图上圈出要选择的零件")
+                            .font(.headline)
+                            .foregroundStyle(Theme.ColorToken.Text.primary)
                     }
-            }
-
-            // **这个按钮任何时候都在。** 以前它藏在「没选中任何零件」那一支里：
-            // 补完一个零件之后它是选中状态，按钮就消失了，用户必须先点「取消选择」
-            // 才能再补下一个 —— 而他压根不知道自己进了选中态，只看到按钮没了。
-            HStack(spacing: Theme.Spacing.sm) {
-                if gridsReady {
-                    Button {
-                        tool = lassoing ? .pan : .lasso
-                        lasso = []
-                    } label: {
-                        Label(lassoing ? "结束圈选" : "圈选零件并分组",
-                              systemImage: lassoing ? "xmark" : "lasso")
-                            .font(.footnote.weight(.medium))
-                            .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.bordered)
-                    .tint(lassoing ? Theme.ColorToken.Morandi.honey : nil)
-                    .disabled(!surveyed)
                 }
+        }
+
+        // **这个按钮任何时候都在。** 以前它藏在「没选中任何零件」那一支里：
+        // 补完一个零件之后它是选中状态，按钮就消失了，用户必须先点「取消选择」
+        // 才能再补下一个 —— 而他压根不知道自己进了选中态，只看到按钮没了。
+        HStack(spacing: Theme.Spacing.sm) {
+            if gridsReady {
                 Button {
-                    tool = addingPart ? .pan : .add
-                    if addingPart { clearSelection() }
+                    tool = lassoing ? .pan : .lasso
+                    lasso = []
                 } label: {
-                    Label(addingPart ? "暂不添加" : (gridsReady ? "补一个零件" : "有零件没框住？补一个"),
-                          systemImage: addingPart ? "xmark" : "plus.viewfinder")
+                    Label(lassoing ? "结束圈选" : "圈选零件并分组",
+                          systemImage: lassoing ? "xmark" : "lasso")
                         .font(.footnote.weight(.medium))
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.bordered)
-                .tint(addingPart ? Theme.ColorToken.Morandi.honey : nil)
-                .disabled(gridsReady && !surveyed)
+                .tint(lassoing ? Theme.ColorToken.Morandi.honey : nil)
+                .disabled(!surveyed)
             }
-            .lineLimit(1)
-
-            if sourceBytes > 0, !lassoing {
-                HStack {
-                    Text("这张图纸留了一份原图，占 \(byteText(sourceBytes))")
-                        .font(.caption2)
-                        .foregroundStyle(Theme.ColorToken.Text.tertiary)
-                    Spacer()
-                    Button("拼好了") { showingFinishedConfirm = true }
-                        .font(.caption2)
-                }
-            }
-
             Button {
-                // 后面几步会给零件判颜色，回来再撤销就把颜色一起撤没了
-                history = []
-                onContinue()
+                if addingPart {
+                    tool = .pan
+                } else {
+                    tool = .add
+                    clearSelection()
+                }
             } label: {
-                Label(gridsReady ? "下一步：底色和任意色" : "下一步：量格子",
-                      systemImage: gridsReady ? "eyedropper" : "grid")
+                Label(addingPart ? "暂不添加" : (gridsReady ? "补一个零件" : "有零件没框住？补一个"),
+                      systemImage: addingPart ? "xmark" : "plus.viewfinder")
+                    .font(.footnote.weight(.medium))
                     .frame(maxWidth: .infinity)
             }
-            .buttonStyle(.borderedProminent)
-            .disabled(parts.isEmpty)
+            .buttonStyle(.bordered)
+            .tint(addingPart ? Theme.ColorToken.Morandi.honey : nil)
+            .disabled(gridsReady && !surveyed)
+        }
+        .lineLimit(1)
+
+        if sourceBytes > 0, !lassoing {
+            HStack {
+                Text("这张图纸留了一份原图，占 \(byteText(sourceBytes))")
+                    .font(.caption2)
+                    .foregroundStyle(Theme.ColorToken.Text.tertiary)
+                Spacer()
+                Button("拼好了") { showingFinishedConfirm = true }
+                    .font(.caption2)
+            }
+        }
+
+        Button {
+            // 后面几步会给零件判颜色，回来再撤销就把颜色一起撤没了
+            history = []
+            onContinue()
+        } label: {
+            Label(gridsReady ? "下一步：底色和任意色" : "下一步：量格子",
+                  systemImage: gridsReady ? "eyedropper" : "grid")
+                .frame(maxWidth: .infinity)
+        }
+        .buttonStyle(.borderedProminent)
+        .disabled(parts.isEmpty)
     }
 
     /// 认出来多少，跟图纸自己写的数摆在一起：差得多就是有漏认、多认的
@@ -1053,33 +1058,33 @@ struct PartsListStepView: View {
 
     /// 多零件模式：改的是框
     private var boxActions: some View {
-            HStack(spacing: Theme.Spacing.sm) {
-                Button(role: .destructive) { deleteSelected() } label: {
-                    Label("删除", systemImage: "trash").frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.bordered)
-
-                Button { mergeSelected() } label: {
-                    Label("合并", systemImage: "square.on.square").frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.bordered)
-                .disabled(selection.count < 2
-                          || Set(parts.filter { selection.contains($0.id) }.map(\.pageIndex)).count > 1)
-
-                Button { splitSelected() } label: {
-                    Label("拆分", systemImage: "square.split.2x1").frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.bordered)
-                .disabled(selection.count != 1 || splitting)
-
-                Button { beginRename() } label: {
-                    Label("改名", systemImage: "pencil").frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.bordered)
-                .disabled(selection.count != 1)
+        HStack(spacing: Theme.Spacing.sm) {
+            Button(role: .destructive) { deleteSelected() } label: {
+                Label("删除", systemImage: "trash").frame(maxWidth: .infinity)
             }
-            .font(.footnote)
-            .lineLimit(1)
+            .buttonStyle(.bordered)
+
+            Button { mergeSelected() } label: {
+                Label("合并", systemImage: "square.on.square").frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.bordered)
+            .disabled(selection.count < 2
+                      || Set(parts.filter { selection.contains($0.id) }.map(\.pageIndex)).count > 1)
+
+            Button { splitSelected() } label: {
+                Label("拆分", systemImage: "square.split.2x1").frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.bordered)
+            .disabled(selection.count != 1 || splitting)
+
+            Button { beginRename() } label: {
+                Label("改名", systemImage: "pencil").frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.bordered)
+            .disabled(selection.count != 1)
+        }
+        .font(.footnote)
+        .lineLimit(1)
     }
 
     /// 插件、分组、镜像复制。分组放在这一屏是因为这里能多选：一组零件常常有十几个，
@@ -1153,6 +1158,7 @@ struct PartsListStepView: View {
         }
         .font(.footnote)
         .lineLimit(1)
+        .minimumScaleFactor(0.8)
         // 只圈出了几格、还不是零件的时候
         .disabled(chosen.isEmpty)
     }
@@ -1274,6 +1280,8 @@ struct PartsListStepView: View {
         stroke = []
         painted = []
         focusRect = nil
+        // 刚才多半放大到了某几格，回来要看得到整个零件
+        if let part = editing { focus(on: part.bounds, in: canvasSize) }
         onPersist()
     }
 
@@ -1399,8 +1407,8 @@ struct PartsListStepView: View {
         remember()
         // 最大的那块还是原来的零件，名字和板上的摆放都留在它身上
         for piece in pieces.dropFirst() { reshape(newPart(from: part), to: piece, in: zone, place: grid) }
-        clearSelection()
         endEditing()
+        clearSelection()
     }
 
     // MARK: - 可能认错的地方

@@ -127,7 +127,9 @@ SwiftData  HistoryManager  AIServiceManager
 
 **拼图模式**（`Views/PatternHighlight/`）：单图纸、多零件、分区对齐三种模式。
 - 分区对齐：图纸分成一个或几个区，同一个区的零件画在同一张网格上，每个区只对一次格子。区由用户圈（画手怎么分区猜不准，不要改成自动），
-  对准之后按连通区切零件（`PartsSheetGrid`），不走 `PartsDetector`。跟多零件共用 `PartsSheetFlowView`（`alignsSheet`）和存档那一列，
+  对准之后按连通区切零件（`PartsSheetGrid`），不走 `PartsDetector`。同一个区里整排错开小半格的零件会自动贴准自己的格线。
+  **格子只对一次**：清单里合并、拆分、补、编辑格子都只改「零件占哪几格」（`PartsCellEdit`），不清格子、不让用户重新对。
+  每个画手的图纸都不一样，改识别要拿一批图纸一起比，不要对着一张图调数值。跟多零件共用 `PartsSheetFlowView`（`alignsSheet`）和存档那一列，
   用 `BeadPartsSheet.isSheetAligned` 区分。改它的时候不要动多零件模式的步骤。
   这个模式不逐个看零件：清单之后直接去底色，只有自动对不上格子的零件才进「量格子」。分组、镜像复制在清单里圈选一批来做。
 - 排板分组：零件可以标成插件或自定义分组（`BeadPart.group`，改它只走 `setGroup`），自动排版时不同组不同板。

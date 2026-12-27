@@ -986,7 +986,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "After selecting parts, you can:\n\nGroup: for example head, body and connectors. When boards are arranged, parts are only shuffled within their group, and groups are never mixed.\n\nMirrored Copy: adds a mirrored copy of each selected part.\n\nMerge: joins the selected area into one part, without realigning the grid."
+            "value" : "After selecting pieces, you can:\n\nGroup: for example head, body and connectors. When boards are arranged, pieces are only shuffled within their group, and groups are never mixed.\n\nMirrored Copy: adds a mirrored copy of each selected piece.\n\nMerge: joins the selected area into one piece, without realigning the grid."
           }
         }
       }
@@ -1006,7 +1006,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Select & Group Parts"
+            "value" : "Select & Group Pieces"
           }
         }
       }
@@ -1016,7 +1016,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Drag a box. The cells inside become one part."
+            "value" : "Drag a box. The cells inside become one piece."
           }
         }
       }
@@ -1046,7 +1046,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Make a Part"
+            "value" : "Make a Piece"
           }
         }
       }
@@ -1076,7 +1076,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%1$lld parts, %2$lld beads.\nTap a part to edit it. Pinch to zoom, drag to move the image."
+            "value" : "%1$lld pieces, %2$lld beads.\nTap a piece to edit it. Pinch to zoom, drag to move the image."
           }
         }
       }
@@ -1086,7 +1086,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%1$lld parts, %2$lld beads. The pattern’s color list totals %3$lld.\nTap a part to edit it. Pinch to zoom, drag to move the image."
+            "value" : "%1$lld pieces, %2$lld beads. The pattern’s color list totals %3$lld.\nTap a piece to edit it. Pinch to zoom, drag to move the image."
           }
         }
       }
@@ -1096,7 +1096,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Draw over empty cells to add them to the part, or over its cells to remove them.\nUse two fingers to zoom and move the image."
+            "value" : "Draw over empty cells to add them to the piece, or over its cells to remove them.\nUse two fingers to zoom and move the image."
           }
         }
       }
@@ -1106,7 +1106,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Draw a line where the part should be split.\nUse two fingers to zoom and move the image."
+            "value" : "Draw a line where the piece should be split.\nUse two fingers to zoom and move the image."
           }
         }
       }
@@ -1116,7 +1116,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "The part wasn’t split. Draw from one side of the part to the other.\nUse two fingers to zoom and move the image."
+            "value" : "The piece wasn’t split. Draw from one side of the piece to the other.\nUse two fingers to zoom and move the image."
           }
         }
       }
@@ -1136,7 +1136,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Add a Part"
+            "value" : "Add a Piece"
           }
         }
       }
@@ -1146,7 +1146,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Draw around the parts to select"
+            "value" : "Draw around the pieces to select"
           }
         }
       }

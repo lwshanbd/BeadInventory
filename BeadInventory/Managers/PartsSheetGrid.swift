@@ -463,38 +463,38 @@ enum PartsSheetGrid {
 
         /// 读一格。`drift` = 这一格实际错开了多少
         func read(_ r: Int, _ c: Int, _ drift: PartsSheetCells.Drift = .init()) -> Cell {
-                let x = ox + (Double(c) + drift.x) * px, y = oy + (Double(r) + drift.y) * py
-                var inner: [UInt16] = []
-                for yy in Int(y + 0.2 * py)..<max(Int(y + 0.8 * py), Int(y + 0.2 * py) + 1) {
-                    for xx in Int(x + 0.2 * px)..<max(Int(x + 0.8 * px), Int(x + 0.2 * px) + 1)
-                    where xx >= 0 && yy >= 0 && xx < w && yy < h {
-                        inner.append(UInt16(bitmap.quantized[yy * w + xx]))
-                    }
+            let x = ox + (Double(c) + drift.x) * px, y = oy + (Double(r) + drift.y) * py
+            var inner: [UInt16] = []
+            for yy in Int(y + 0.2 * py)..<max(Int(y + 0.8 * py), Int(y + 0.2 * py) + 1) {
+                for xx in Int(x + 0.2 * px)..<max(Int(x + 0.8 * px), Int(x + 0.2 * px) + 1)
+                where xx >= 0 && yy >= 0 && xx < w && yy < h {
+                    inner.append(UInt16(bitmap.quantized[yy * w + xx]))
                 }
-                inner.sort { table[Int($0)].sum < table[Int($1)].sum }
-                var cell = Cell()
-                cell.inner = inner
-                // 亮的那一半取中位：色号字是黑的，占不到一半
-                let bright = inner[(inner.count / 2)...].map { table[Int($0)] }
-                if !bright.isEmpty {
-                    let mid = bright.count / 2
-                    cell.color = Pixel(r: bright.map(\.r).sorted()[mid], g: bright.map(\.g).sorted()[mid],
-                                       b: bright.map(\.b).sorted()[mid])
-                }
-                let alongX = Int(x + 0.25 * px)..<max(Int(x + 0.75 * px), Int(x + 0.25 * px) + 1)
-                let alongY = Int(y + 0.25 * py)..<max(Int(y + 0.75 * py), Int(y + 0.25 * py) + 1)
-                /// 一条边：沿着它每走一步，在线的附近找最暗的那一点
-                func edge(_ at: Double, along: Range<Int>, _ sample: (_ across: Int, _ along: Int) -> Pixel) {
-                    let near = (Int(at) - reach)...(Int(at) + reach)
-                    let line = along.map { step in near.map { sample($0, step) } }
-                    cell.edges.append(percentile75(line.map { $0.map { $0.sum / 3 }.min()! }))
-                    cell.inks.append(percentile75(line.map { $0.map(\.ink).min()! }))
-                }
-                edge(x, along: alongY) { pixel($0, $1) }
-                edge(x + px, along: alongY) { pixel($0, $1) }
-                edge(y, along: alongX) { pixel($1, $0) }
-                edge(y + py, along: alongX) { pixel($1, $0) }
-                return cell
+            }
+            inner.sort { table[Int($0)].sum < table[Int($1)].sum }
+            var cell = Cell()
+            cell.inner = inner
+            // 亮的那一半取中位：色号字是黑的，占不到一半
+            let bright = inner[(inner.count / 2)...].map { table[Int($0)] }
+            if !bright.isEmpty {
+                let mid = bright.count / 2
+                cell.color = Pixel(r: bright.map(\.r).sorted()[mid], g: bright.map(\.g).sorted()[mid],
+                                   b: bright.map(\.b).sorted()[mid])
+            }
+            let alongX = Int(x + 0.25 * px)..<max(Int(x + 0.75 * px), Int(x + 0.25 * px) + 1)
+            let alongY = Int(y + 0.25 * py)..<max(Int(y + 0.75 * py), Int(y + 0.25 * py) + 1)
+            /// 一条边：沿着它每走一步，在线的附近找最暗的那一点
+            func edge(_ at: Double, along: Range<Int>, _ sample: (_ across: Int, _ along: Int) -> Pixel) {
+                let near = (Int(at) - reach)...(Int(at) + reach)
+                let line = along.map { step in near.map { sample($0, step) } }
+                cell.edges.append(percentile75(line.map { $0.map { $0.sum / 3 }.min()! }))
+                cell.inks.append(percentile75(line.map { $0.map(\.ink).min()! }))
+            }
+            edge(x, along: alongY) { pixel($0, $1) }
+            edge(x + px, along: alongY) { pixel($0, $1) }
+            edge(y, along: alongX) { pixel($1, $0) }
+            edge(y + py, along: alongX) { pixel($1, $0) }
+            return cell
         }
         var cells: [Cell] = []
         cells.reserveCapacity(rows * cols)
@@ -506,14 +506,14 @@ enum PartsSheetGrid {
             let x0 = max(3, Int(ox + Double(c) * px)), x1 = min(w - 3, Int(ox + Double(c + 1) * px))
             let y0 = max(3, Int(oy + Double(r) * py)), y1 = min(h - 3, Int(oy + Double(r + 1) * py))
             guard x0 < x1, y0 < y1 else { return false }
-            /// `at` 这一列（行）从头到尾七成以上比两边都暗。隔一个像素看一次就够
+            /// 这一列（行）从头到尾六成以上比两边都暗。隔一个像素看一次就够
             func isLine(_ start: Int, _ count: Int, _ stride: Int, _ side: Int) -> Bool {
                 var dark = 0
                 for k in Swift.stride(from: 0, to: count, by: 2) {
                     let i = start + k * stride
                     if min(inks[Int(bitmap.quantized[i - side])], inks[Int(bitmap.quantized[i + side])]) - inks[Int(bitmap.quantized[i])] > 14 { dark += 1 }
                 }
-                return dark * 20 > count * 7
+                return dark * 10 > count * 3
             }
             return (x0..<x1).contains { isLine(y0 * w + $0, y1 - y0, w, 3) }
                 && (y0..<y1).contains { isLine($0 * w + x0, x1 - x0, 1, 3 * w) }
@@ -534,26 +534,39 @@ enum PartsSheetGrid {
         var drifts = [PartsSheetCells.Drift()], drift = [UInt8](repeating: 0, count: cells.count)
         if seeksDrift {
             let islands = islands(cells.indices.map { isCrossed($0 / cols, $0 % cols) }, cols: cols), taken = Set(islands.joined())
-            for island in islands where drifts.count < 250 {
+            // 先看大的：小块自己量不准，要看旁边的大块错开了多少
+            for island in islands.sorted(by: { $0.count > $1.count }) where drifts.count < 250 {
                 let r = island.map { $0 / cols }, c = island.map { $0 % cols }
                 // 错开之后边上可能还有一格，白豆子也可能没算进来，四周多带两格
                 let rs = max(0, r.min()! - 2)...min(rows - 1, r.max()! + 2), cs = max(0, c.min()! - 2)...min(cols - 1, c.max()! + 2)
-                guard let measured = measure(rows: rs, cols: cs) else { continue }
-                // 量的时候总有一点误差，差得很少的就是同一张网格
-                let known = drifts.firstIndex { $0.distance(to: measured) < 0.12 }, off = known.map { drifts[$0] } ?? measured
-                guard known != 0 else { continue }
-                let members = Set(island)
-                let area = rs.flatMap { r in cs.map { r * cols + $0 } }
-                    .filter { members.contains($0) || (drift[$0] == 0 && !taken.contains($0)) }
-                let moved = area.map { read($0 / cols, $0 % cols, off) }
-                // 真错开了的话，四边都有线的格子会多出一大截。没多就是量错了，照旧
-                let before = area.filter { cells[$0].framed == 4 }.count, after = moved.filter { $0.framed == 4 }.count
-                guard Double(after) > Double(before) * 1.1 + 2 else { continue }
-                for (i, cell) in zip(area, moved) {
-                    cells[i] = cell
-                    drift[i] = UInt8(known ?? drifts.count)
+                let around = rs.flatMap { r in cs.map { r * cols + $0 } }, members = Set(island)
+                let area = around.filter { members.contains($0) || (drift[$0] == 0 && !taken.contains($0)) }
+                // 四边都有线的格子有几个。真错开了的话，挪过去会多出一大截；没多就是量错了，照旧
+                let before = area.filter { cells[$0].framed == 4 }.count
+                var best: (cells: [Cell], framed: Int, drift: UInt8, isNew: PartsSheetCells.Drift?)?
+                func attempt(_ off: PartsSheetCells.Drift, _ index: UInt8, isNew: Bool, atLeast: Int) {
+                    let moved = area.map { read($0 / cols, $0 % cols, off) }, framed = moved.filter { $0.framed == 4 }.count
+                    if framed >= atLeast, framed > best?.framed ?? 0 { best = (moved, framed, index, isNew ? off : nil) }
                 }
-                if known == nil { drifts.append(off) }
+                if island.count < 30 {
+                    for index in Set(around.map { drift[$0] }) where index != 0 {
+                        attempt(drifts[Int(index)], index, isNew: false, atLeast: before + 1)
+                    }
+                }
+                if let measured = measure(rows: rs, cols: cs) {
+                    // 量的时候总有一点误差，差得很少的就是同一张网格
+                    let known = drifts.firstIndex { $0.distance(to: measured) < 0.06 }
+                    if known != 0 {
+                        attempt(known.map { drifts[$0] } ?? measured, UInt8(known ?? drifts.count), isNew: known == nil,
+                                atLeast: Int(Double(before) * 1.1) + 3)
+                    }
+                }
+                guard let best else { continue }
+                for (i, cell) in zip(area, best.cells) {
+                    cells[i] = cell
+                    drift[i] = best.drift
+                }
+                if let new = best.isNew { drifts.append(new) }
             }
         }
         let judged = judge(cells, cols: cols)
@@ -565,7 +578,7 @@ enum PartsSheetGrid {
         )
     }
 
-    /// 连在一起的格子算一片。几格的不算：太小，量不出格线
+    /// 连在一起的格子算一片。一两格的不算：太小，量不出格线
     private static func islands(_ inside: [Bool], cols: Int) -> [[Int]] {
         var left = inside, found: [[Int]] = []
         for start in left.indices where left[start] {
@@ -579,7 +592,7 @@ enum PartsSheetGrid {
                     reached.append(n)
                 }
             }
-            if island.count >= 6 { found.append(island) }
+            if island.count > 2 { found.append(island) }
         }
         return found
     }
