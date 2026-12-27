@@ -31,9 +31,15 @@ struct ImportStockView: View {
     @State private var showingSuccessAlert = false
     @State private var importedCount = 0
 
+    /// 这个品牌能认的颜色。卡卡要算上顶替了预设的同名自定义色号，它们不在 `beadColors` 里。
+    private var selectableColors: [BeadColor] {
+        inventoryManager.beadColors
+            + (colorSystem == .kaka ? inventoryManager.customColorsReplacingPresets : [])
+    }
+
     // 有效色号集合（按品牌使用的色号体系过滤）
     private var validColorCodes: Set<String> {
-        Set(inventoryManager.beadColors
+        Set(selectableColors
             .filter { $0.hasCode(for: colorSystem) }
             .map { $0.displayCode(for: colorSystem).uppercased() })
     }
@@ -41,7 +47,7 @@ struct ImportStockView: View {
     // 色号到名称映射（按品牌使用的色号体系）
     private var colorNameMap: [String: String] {
         var map: [String: String] = [:]
-        for color in inventoryManager.beadColors where color.hasCode(for: colorSystem) {
+        for color in selectableColors where color.hasCode(for: colorSystem) {
             map[color.displayCode(for: colorSystem).uppercased()] = color.colorName
         }
         return map

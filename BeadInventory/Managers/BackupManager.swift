@@ -270,7 +270,7 @@ class BackupManager {
         let snapshot = BackupArchiveWriter.MetadataSnapshot(
             projects: inventoryManager.projects,
             brands: inventoryManager.brands,
-            brandStocks: inventoryManager.brandStocks,
+            brandStocks: inventoryManager.brandStocksForBackup,
             customColors: inventoryManager.customColors,
             purchaseRecords: inventoryManager.purchaseRecords,
             currentBrandId: inventoryManager.currentBrandId,

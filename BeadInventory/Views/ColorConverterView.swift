@@ -20,7 +20,8 @@ struct ColorConverterView: View {
     private var currentBrandStockDict: [String: BrandStock] {
         guard let brandId = inventoryManager.currentBrandId else { return [:] }
         let stocks = inventoryManager.brandStocks.filter { $0.brandId == brandId && !$0.isHidden }
-        return Dictionary(uniqueKeysWithValues: stocks.map { ($0.mardCode, $0) })
+        // 同步可能留下重复的条目，取第一条，跟 `getStock` 一致
+        return Dictionary(stocks.map { ($0.mardCode, $0) }, uniquingKeysWith: { first, _ in first })
     }
 
     private var searchResults: [BeadColor] {

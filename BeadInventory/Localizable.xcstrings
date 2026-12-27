@@ -10637,6 +10637,26 @@
         }
       }
     },
+    "部分色号未入库" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Some Colors Were Not Added"
+          }
+        }
+      }
+    },
+    "「%@」中没有以下色号：%@。这些色号已保留在运输记录中。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%1$@” does not have these colors: %2$@. They remain in the shipping record."
+          }
+        }
+      }
+    },
     "确认到货" : {
       "localizations" : {
         "en" : {

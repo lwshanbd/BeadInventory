@@ -738,6 +738,7 @@ struct PurchaseRecordDetailView: View {
     @State private var showingDeleteConfirmation = false
     @State private var showingEditSheet = false
     @State private var showingMoreMenu = false
+    @State private var unmatchedCodes: [String] = []
 
     // 获取最新的记录数据
     var currentRecord: PurchaseRecord {
@@ -809,11 +810,19 @@ struct PurchaseRecordDetailView: View {
         .alert("确认到货", isPresented: $showingConfirmation) {
             Button("取消", role: .cancel) { }
             Button("确认") {
-                inventoryManager.confirmPurchaseRecord(id: record.id)
-                dismiss()
+                unmatchedCodes = inventoryManager.confirmPurchaseRecord(id: record.id)
+                if unmatchedCodes.isEmpty { dismiss() }
             }
         } message: {
             Text("将把 \(currentRecord.colorCount) 种颜色共 \(currentRecord.totalBeads) 颗豆子添加到「\(brandName)」的库存中。")
+        }
+        .alert("部分色号未入库", isPresented: Binding(
+            get: { !unmatchedCodes.isEmpty },
+            set: { if !$0 { unmatchedCodes = [] } }
+        )) {
+            Button("确定", role: .cancel) { }
+        } message: {
+            Text("「\(brandName)」中没有以下色号：\(unmatchedCodes.joined(separator: "、"))。这些色号已保留在运输记录中。")
         }
         .alert("删除记录", isPresented: $showingDeleteConfirmation) {
             Button("取消", role: .cancel) { }

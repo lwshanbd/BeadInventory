@@ -444,10 +444,13 @@ struct CustomColorEditView: View {
         }
     }
 
-    /// 把当前 enabledBrandIds 的选择写回 brandStocks（hide / unhide）
+    /// 把当前 enabledBrandIds 的选择写回 brandStocks（hide / unhide）。
+    /// 只处理开关真的变了的品牌：hide / unhide 都会把库存清零，只改颜色或名称时不能碰库存。
     private func applyBrandToggles(for mardCode: String) {
         for brand in inventoryManager.brands {
             let shouldEnable = enabledBrandIds.contains(brand.id)
+            guard let stock = inventoryManager.getStock(brandId: brand.id, mardCode: mardCode),
+                  stock.isHidden == shouldEnable else { continue }
             if shouldEnable {
                 inventoryManager.unhideColor(brandId: brand.id, mardCode: mardCode, defaultStock: 0)
             } else {

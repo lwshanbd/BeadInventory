@@ -786,8 +786,9 @@ class HistoryManager: ObservableObject {
             // 撤回增加 = 减少
             if let beforeData = record.beforeSnapshot,
                let snapshot = try? JSONDecoder().decode(StockChangeSnapshot.self, from: beforeData) {
-                manager.addStock(brandId: snapshot.brandId, mardCode: snapshot.mardCode, amount: -snapshot.changeAmount)
-                return true
+                // 色号可能已经并进用户的同名自定义色号，换算后再找；真找不到就报失败，不能假装撤回了
+                guard let code = manager.stockCode(brandId: snapshot.brandId, recordedCode: snapshot.mardCode) else { return false }
+                return manager.addStock(brandId: snapshot.brandId, mardCode: code, amount: -snapshot.changeAmount)
             }
             return false
 
@@ -795,8 +796,12 @@ class HistoryManager: ObservableObject {
             // 撤回修改 = 恢复旧值
             if let beforeData = record.beforeSnapshot,
                let snapshot = try? JSONDecoder().decode(StockChangeSnapshot.self, from: beforeData) {
-                manager.updateStock(brandId: snapshot.brandId, mardCode: snapshot.mardCode, newStock: snapshot.oldValue)
-                return true
+                guard let code = manager.stockCode(brandId: snapshot.brandId, recordedCode: snapshot.mardCode) else { return false }
+                // 并进了别的条目：旧值是合并前那条的，直接写回会盖掉用户自己的数，只退掉变化量
+                if code != snapshot.mardCode {
+                    return manager.addStock(brandId: snapshot.brandId, mardCode: code, amount: -snapshot.changeAmount)
+                }
+                return manager.updateStock(brandId: snapshot.brandId, mardCode: code, newStock: snapshot.oldValue)
             }
             return false
 
@@ -804,8 +809,8 @@ class HistoryManager: ObservableObject {
             // 撤回扣减 = 加回
             if let beforeData = record.beforeSnapshot,
                let snapshot = try? JSONDecoder().decode(StockChangeSnapshot.self, from: beforeData) {
-                manager.addStock(brandId: snapshot.brandId, mardCode: snapshot.mardCode, amount: snapshot.changeAmount)
-                return true
+                guard let code = manager.stockCode(brandId: snapshot.brandId, recordedCode: snapshot.mardCode) else { return false }
+                return manager.addStock(brandId: snapshot.brandId, mardCode: code, amount: snapshot.changeAmount)
             }
             return false
 

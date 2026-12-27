@@ -722,6 +722,7 @@ struct ImportFullDataView: View {
         }
 
         // 保存数据
+        inventoryManager.reconcileLateAddedColors()
         inventoryManager.saveData()
 
         // 生成摘要
