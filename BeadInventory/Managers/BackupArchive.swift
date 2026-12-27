@@ -949,6 +949,7 @@ extension BackupArchiveReader {
     /// `apply` 改动内存之前的原样，用于失败时**同步**还原。
     ///
     /// 只覆盖 `apply` 会写的那六个字段 —— 多存无益，少存就会留下不一致。
+    /// `beadColors` 也会跟着变，但它由自定义色号推出来，还原时调 `reconcileLateAddedColors()` 重算，不用存。
     /// 这些都是值类型数组/可选值，拷贝是 O(条目数) 的指针搬运，不含任何图片字节
     /// （`ProjectRecord` 在 `apply` 的调用时序下只含 metadata —— 这是时序保证，不是类型保证：
     /// `ProjectRecord` 本身是有 blob 字段的，legacy 恢复路径就会临时塞带图的进去。
@@ -977,6 +978,7 @@ extension BackupArchiveReader {
             manager.purchaseRecords = purchaseRecords
             manager.currentBrandId = currentBrandId
             manager.projects = projects
+            manager.reconcileLateAddedColors()
         }
     }
 
@@ -1051,6 +1053,7 @@ extension BackupArchiveReader {
                            note: r.note)
         }
         manager.currentBrandId = m.currentBrandId
+        manager.reconcileLateAddedColors()  // 旧备份里没有后来新增的色号
         // projects 只放 metadata —— 图片走下面的直写接口。
         // 塞进 manager.projects 的 ProjectRecord 恒不带 blob（v2.0.x 起的既定约束）。
         manager.projects = m.projects.map { p in

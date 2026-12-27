@@ -10637,6 +10637,46 @@
         }
       }
     },
+    "部分色号未入库" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Some Colors Were Not Added"
+          }
+        }
+      }
+    },
+    "「%@」中没有以下色号：%@。这些色号已保留在运输记录中。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%1$@” does not have these colors: %2$@. They remain in the shipping record."
+          }
+        }
+      }
+    },
+    "入库失败" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Could Not Add to Inventory"
+          }
+        }
+      }
+    },
+    "库存未能保存，运输记录已保留，请稍后重试。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The inventory could not be saved. The shipping record was kept. Try again later."
+          }
+        }
+      }
+    },
     "确认到货" : {
       "localizations" : {
         "en" : {

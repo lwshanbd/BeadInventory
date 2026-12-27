@@ -22,6 +22,8 @@ struct CustomColorEditView: View {
     @State private var selectedColor: Color = Color(hex: "E5BFA3")
 
     @State private var enabledBrandIds: Set<UUID> = []
+    /// 打开页面时的启用状态。只处理用户真的拨过的开关
+    @State private var initialEnabledBrandIds: Set<UUID> = []
 
     @State private var showingError = false
     @State private var errorMessage = ""
@@ -389,6 +391,7 @@ struct CustomColorEditView: View {
                 enabled.insert(stock.brandId)
             }
             enabledBrandIds = enabled
+            initialEnabledBrandIds = enabled
         } else {
             // 新增时默认不启用任何品牌（与现有行为一致）
             enabledBrandIds = []
@@ -444,14 +447,14 @@ struct CustomColorEditView: View {
         }
     }
 
-    /// 把当前 enabledBrandIds 的选择写回 brandStocks（hide / unhide）
+    /// 把当前 enabledBrandIds 的选择写回 brandStocks（hide / unhide）。
+    /// 只处理用户拨过的品牌：hide / unhide 都会把库存清零，只改颜色或名称时不能碰库存。
     private func applyBrandToggles(for mardCode: String) {
-        for brand in inventoryManager.brands {
-            let shouldEnable = enabledBrandIds.contains(brand.id)
-            if shouldEnable {
-                inventoryManager.unhideColor(brandId: brand.id, mardCode: mardCode, defaultStock: 0)
+        for brandId in enabledBrandIds.symmetricDifference(initialEnabledBrandIds) {
+            if enabledBrandIds.contains(brandId) {
+                inventoryManager.enableCustomColor(brandId: brandId, mardCode: mardCode)
             } else {
-                inventoryManager.hideColor(brandId: brand.id, mardCode: mardCode)
+                inventoryManager.hideColor(brandId: brandId, mardCode: mardCode)
             }
         }
     }

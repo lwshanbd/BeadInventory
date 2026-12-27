@@ -33,7 +33,7 @@ struct ImportStockView: View {
 
     // 有效色号集合（按品牌使用的色号体系过滤）
     private var validColorCodes: Set<String> {
-        Set(inventoryManager.beadColors
+        Set(inventoryManager.selectableColors(for: colorSystem)
             .filter { $0.hasCode(for: colorSystem) }
             .map { $0.displayCode(for: colorSystem).uppercased() })
     }
@@ -41,7 +41,7 @@ struct ImportStockView: View {
     // 色号到名称映射（按品牌使用的色号体系）
     private var colorNameMap: [String: String] {
         var map: [String: String] = [:]
-        for color in inventoryManager.beadColors where color.hasCode(for: colorSystem) {
+        for color in inventoryManager.selectableColors(for: colorSystem) where color.hasCode(for: colorSystem) {
             map[color.displayCode(for: colorSystem).uppercased()] = color.colorName
         }
         return map

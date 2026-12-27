@@ -270,7 +270,7 @@ class BackupManager {
         let snapshot = BackupArchiveWriter.MetadataSnapshot(
             projects: inventoryManager.projects,
             brands: inventoryManager.brands,
-            brandStocks: inventoryManager.brandStocks,
+            brandStocks: inventoryManager.brandStocksForBackup,
             customColors: inventoryManager.customColors,
             purchaseRecords: inventoryManager.purchaseRecords,
             currentBrandId: inventoryManager.currentBrandId,
@@ -842,6 +842,7 @@ class BackupManager {
         manager.customColors = restoredCustomColors
         manager.purchaseRecords = restoredPurchaseRecords
         manager.currentBrandId = restoredCurrentBrandId
+        manager.reconcileLateAddedColors()  // 旧备份里没有后来新增的色号
 
         // 保存到持久化存储（写入 metadata，不含 blob）
         manager.saveData()

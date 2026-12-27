@@ -624,15 +624,17 @@ struct ImportFullDataView: View {
 
         // 导入库存
         if importStocks {
-            // 按品牌分组
-            var stocksByBrand: [String: [(mardCode: String, stock: Int, used: Int)]] = [:]
+            // 按品牌分组。色号先换成 App 里的标准写法：CSV 会把色号转成大写（`KK-B173PLUS`），
+            // 重名合并过的预设也要落到用户自己的色号上。换完相同的加在一起。
+            var stocksByBrand: [String: [String: (stock: Int, used: Int)]] = [:]
             for stock in data.stocks {
                 let brandName = stock.brandName.isEmpty ? (inventoryManager.currentBrand?.name ?? "") : stock.brandName
-                if stocksByBrand[brandName] != nil {
-                    stocksByBrand[brandName]?.append((stock.mardCode, stock.stock, stock.used))
-                } else {
-                    stocksByBrand[brandName] = [(stock.mardCode, stock.stock, stock.used)]
-                }
+                let mardCode = inventoryManager.findColor(byMardCode: stock.mardCode)?.mardCode ?? stock.mardCode
+                let previous = stocksByBrand[brandName]?[mardCode] ?? (0, 0)
+                stocksByBrand[brandName, default: [:]][mardCode] = (
+                    BrandStock.clamped(previous.stock) + BrandStock.clamped(stock.stock),
+                    BrandStock.clamped(previous.used) + BrandStock.clamped(stock.used)
+                )
             }
 
             for (brandName, stocks) in stocksByBrand {
@@ -640,10 +642,10 @@ struct ImportFullDataView: View {
                     continue
                 }
 
-                for stockItem in stocks {
+                for (mardCode, stockItem) in stocks {
                     // 查找现有库存
                     if let existingIndex = inventoryManager.brandStocks.firstIndex(where: {
-                        $0.brandId == brandId && $0.mardCode == stockItem.mardCode
+                        $0.brandId == brandId && $0.mardCode == mardCode
                     }) {
                         if overwriteExisting {
                             // 覆盖现有数据
@@ -659,7 +661,7 @@ struct ImportFullDataView: View {
                         // 创建新库存记录
                         let newStock = BrandStock(
                             brandId: brandId,
-                            mardCode: stockItem.mardCode,
+                            mardCode: mardCode,
                             stock: stockItem.stock,
                             used: stockItem.used,
                             isHidden: false
@@ -722,6 +724,7 @@ struct ImportFullDataView: View {
         }
 
         // 保存数据
+        inventoryManager.reconcileLateAddedColors()
         inventoryManager.saveData()
 
         // 生成摘要
