@@ -95,6 +95,11 @@ struct PartsListStepView: View {
     @State private var selectionHandled = false
     /// 刚点「镜像复制」多出一份的零件。紧接着点「取消复制」只撤这几个，选中里原来就有两份的不动。
     @State private var justCopied: Set<UUID> = []
+    /// 进清单时说明圈选能做什么。用户点了「不再提示」就不再弹。
+    @AppStorage("partsLassoIntroHidden") private var hidesLassoIntro = false
+    @State private var showingLassoIntro = false
+    /// 这次进清单已经弹过。从后面几步退回来不再弹一遍。
+    @State private var lassoIntroShown = false
     @State private var showingFinishedConfirm = false
     /// 原图副本还在不在。拼好了删掉之后这一行就消失。
     @State private var sourceBytes = 0
@@ -132,10 +137,11 @@ struct PartsListStepView: View {
                     VStack(spacing: 0) {
                         // 图纸是竖长的，240pt 高只剩不到 180pt 宽，五十几个框挤成一团看不清谁是谁，
                         // 所以高屏上给到 340pt；屏不够高时（Duo 竖着拿）跟缩略图平分剩下的空间。
+                        // 圈选时收起缩略图，地方全给图纸：零件太小圈不准。
                         preview(overlapping: overlapping)
-                            .frame(maxHeight: 340)
+                            .frame(maxHeight: lassoing ? .infinity : 340)
                         Divider()
-                        partGrid(overlapping: overlapping)
+                        if !lassoing { partGrid(overlapping: overlapping) }
                         footer
                     }
                 }
@@ -144,6 +150,17 @@ struct PartsListStepView: View {
         .background(Theme.ColorToken.Surface.background)
         .navigationTitle("零件清单")
         .navigationBarTitleDisplayMode(.inline)
+        .onAppear {
+            guard gridsReady, !hidesLassoIntro, !lassoIntroShown, !parts.isEmpty else { return }
+            lassoIntroShown = true
+            showingLassoIntro = true
+        }
+        .alert("圈选零件并分组", isPresented: $showingLassoIntro) {
+            Button("不再提示") { hidesLassoIntro = true }
+            Button("知道了", role: .cancel) {}
+        } message: {
+            Text("圈选一批零件后，可进行以下操作：\n\n分组：例如分为头、身体、插件等。排板时零件只在组内打乱，不同组的零件不会混在一起。\n\n镜像复制：为选中的零件各添加一份镜像。")
+        }
         .alert("重命名零件", isPresented: Binding(
             get: { renamingPart != nil },
             set: { if !$0 { renamingPart = nil } }
@@ -299,13 +316,14 @@ struct PartsListStepView: View {
                         .frame(width: box.width, height: box.height)
                         .position(x: box.midX, y: box.midY)
                 }
-                PartsBoxOverlay(parts: parts, page: page, selection: selection, transform: transform,
+                PartsBoxOverlay(parts: parts, page: page, selection: shownSelection(transform), transform: transform,
                                 override: shownOverride, overlapping: overlapping,
                                 groupColors: groupColors)
 
                 if lasso.count > 1 {
                     let outline = Path { $0.addLines(lasso); $0.closeSubpath() }
-                    outline.fill(Theme.ColorToken.Morandi.honey.opacity(0.2))
+                    // 只铺很淡的一层：选中的零件也是橙色，铺浓了分不出圈到了哪些
+                    outline.fill(Theme.ColorToken.Morandi.honey.opacity(0.08))
                         .overlay(outline.stroke(Theme.ColorToken.Morandi.honey, lineWidth: 2))
                         .allowsHitTesting(false)
                 }
@@ -438,8 +456,28 @@ struct PartsListStepView: View {
         if lassoCancelled { lasso = [] } else { lasso.append(value.location) }
     }
 
-    /// 圈里的零件全选中。按零件的中心在不在圈里算：零件挨得近，要求整个框都在圈里的话很难圈准。
-    /// 没怎么挪就松手的算点选。
+    /// 图上画成选中的零件。还在画圈时就把圈到的算进去，不用等松手才知道圈了哪些。
+    private func shownSelection(_ transform: PartsCanvasTransform) -> Set<UUID> {
+        let hits = lassoHits(lasso, transform: transform)
+        guard !hits.isEmpty else { return selection }
+        return (selectionHandled ? [] : selection).union(hits.map(\.id))
+    }
+
+    /// 圈里的零件。按零件的中心在不在圈里算：零件挨得近，要求整个框都在圈里的话很难圈准。
+    private func lassoHits(_ points: [CGPoint], transform: PartsCanvasTransform) -> [BeadPart] {
+        guard points.count > 2 else { return [] }
+        let outline = Path { $0.addLines(points); $0.closeSubpath() }
+        // 放大后手指常会划出画布，外面那些看不见的零件不算
+        let canvas = CGRect(origin: .zero, size: transform.size)
+        return parts.filter { part in
+            guard part.pageIndex == page else { return false }
+            let r = transform.screenRect(part.bounds)
+            let center = CGPoint(x: r.midX, y: r.midY)
+            return canvas.contains(center) && outline.contains(center)
+        }
+    }
+
+    /// 圈里的零件全选中。没怎么挪就松手的算点选。
     private func lassoEnded(_ value: DragGesture.Value, transform: PartsCanvasTransform) {
         let drawn = lasso
         let cancelled = lassoCancelled
@@ -452,15 +490,7 @@ struct PartsListStepView: View {
             toggleHit(atNormalized: transform.normalized(value.startLocation))
             return
         }
-        let outline = Path { $0.addLines(drawn); $0.closeSubpath() }
-        // 放大后手指常会划出画布，外面那些看不见的零件不算
-        let canvas = CGRect(origin: .zero, size: transform.size)
-        let hits = parts.filter { part in
-            guard part.pageIndex == page else { return false }
-            let r = transform.screenRect(part.bounds)
-            let center = CGPoint(x: r.midX, y: r.midY)
-            return canvas.contains(center) && outline.contains(center)
-        }
+        let hits = lassoHits(drawn, transform: transform)
         guard let first = hits.first else { return }
         if selectionHandled { selection.removeAll() }
         selectionHandled = false
@@ -661,7 +691,7 @@ struct PartsListStepView: View {
             }
             .lineLimit(1)
 
-            if sourceBytes > 0 {
+            if sourceBytes > 0, !lassoing {
                 HStack {
                     Text("这张图纸留了一份原图，占 \(byteText(sourceBytes))")
                         .font(.caption2)

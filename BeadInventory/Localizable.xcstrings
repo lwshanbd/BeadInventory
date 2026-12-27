@@ -981,6 +981,26 @@
         }
       }
     },
+    "圈选一批零件后，可进行以下操作：\n\n分组：例如分为头、身体、插件等。排板时零件只在组内打乱，不同组的零件不会混在一起。\n\n镜像复制：为选中的零件各添加一份镜像。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "After selecting parts, you can:\n\nGroup: for example head, body and connectors. When boards are arranged, parts are only shuffled within their group, and groups are never mixed.\n\nMirrored Copy: adds a mirrored copy of each selected part."
+          }
+        }
+      }
+    },
+    "不再提示" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Don't Show Again"
+          }
+        }
+      }
+    },
     "圈选零件并分组" : {
       "localizations" : {
         "en" : {
