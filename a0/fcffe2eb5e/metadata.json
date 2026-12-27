@@ -1,0 +1,28 @@
+{
+  "cli_version": "0.7.7",
+  "checkpoint_id": "a0fcffe2eb5e",
+  "strategy": "manual-commit",
+  "branch": "feat/lasso-group-parts",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "BeadInventory/Localizable.xcstrings",
+    "BeadInventory/Views/PatternHighlight/Parts/PartsListStepView.swift",
+    "BeadInventory/Views/PatternHighlight/Parts/PartsSheetFlowView.swift",
+    "CLAUDE.md"
+  ],
+  "sessions": [
+    {
+      "metadata": "/a0/fcffe2eb5e/0/metadata.json",
+      "transcript": "/a0/fcffe2eb5e/0/full.jsonl",
+      "content_hash": "/a0/fcffe2eb5e/0/content_hash.txt",
+      "prompt": "/a0/fcffe2eb5e/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 66,
+    "cache_creation_tokens": 256804,
+    "cache_read_tokens": 7400039,
+    "output_tokens": 37610,
+    "api_call_count": 33
+  }
+}

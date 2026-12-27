@@ -1,0 +1,62 @@
+{
+  "cli_version": "0.7.7",
+  "checkpoint_id": "a0fcffe2eb5e",
+  "session_id": "b9bc5b85-5483-4d4b-af1a-83ba54524030",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-27T03:38:22.001892Z",
+  "branch": "feat/lasso-group-parts",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "BeadInventory/Localizable.xcstrings",
+    "BeadInventory/Views/PatternHighlight/Parts/PartsListStepView.swift",
+    "BeadInventory/Views/PatternHighlight/Parts/PartsSheetFlowView.swift",
+    "CLAUDE.md"
+  ],
+  "agent": "Claude Code",
+  "model": "",
+  "turn_id": "39b5b46ab7c3",
+  "token_usage": {
+    "input_tokens": 66,
+    "cache_creation_tokens": 256804,
+    "cache_read_tokens": 7400039,
+    "output_tokens": 37610,
+    "api_call_count": 33
+  },
+  "initial_attribution": {
+    "calculated_at": "2026-12-27T03:38:21.666802Z",
+    "agent_lines": 0,
+    "agent_removed": 40,
+    "human_added": 0,
+    "human_modified": 0,
+    "human_removed": 150,
+    "total_committed": 60,
+    "total_lines_changed": 190,
+    "agent_percentage": 21.052631578947366,
+    "metric_version": 2
+  },
+  "prompt_attributions": [
+    {
+      "checkpoint_number": 1,
+      "user_lines_added": 463,
+      "user_lines_removed": 150,
+      "agent_lines_added": 0,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/skills/ios-simulator-skill/config.json": 9,
+        ".claude/agents/entire-search.md": 25,
+        ".claude/settings.json": 84,
+        ".codex/agents/entire-search.toml": 21,
+        ".codex/hooks.json": 77,
+        "BeadInventory.xcodeproj/xcshareddata/xcodecloud/manifest.json": 9,
+        "BeadInventory/Localizable.xcstrings": 38,
+        "BeadInventory/Views/PatternHighlight/Parts/PartsListStepView.swift": 161,
+        "BeadInventory/Views/PatternHighlight/Parts/PartsSheetFlowView.swift": 39
+      },
+      "user_removed_per_file": {
+        "BeadInventory/Localizable.xcstrings": 58,
+        "BeadInventory/Views/PatternHighlight/Parts/PartsListStepView.swift": 37,
+        "BeadInventory/Views/PatternHighlight/Parts/PartsSheetFlowView.swift": 55
+      }
+    }
+  ]
+}
