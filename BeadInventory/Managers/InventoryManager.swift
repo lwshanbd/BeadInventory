@@ -5017,7 +5017,7 @@ class InventoryManager: ObservableObject {
     @MainActor
     @discardableResult
     func restoreProjectBlobsFromBackup(
-        _ entries: [(id: UUID, thumbnail: Data?, finishedImage: Data?, patternGridData: Data?, patternGridProvided: Bool, partsSheetData: Data?, partsSheetProvided: Bool, displayThumbnail: Data?, displayThumbnailProvided: Bool, patternFinishedAt: Date?, patternFinishedAtProvided: Bool)],
+        _ entries: [(id: UUID, thumbnail: Data?, thumbnailProvided: Bool, finishedImage: Data?, patternGridData: Data?, patternGridProvided: Bool, partsSheetData: Data?, partsSheetProvided: Bool, displayThumbnail: Data?, displayThumbnailProvided: Bool, patternFinishedAt: Date?, patternFinishedAtProvided: Bool)],
         refreshMetadata: Bool = true
     ) -> RestoreBlobsResult {
         var failedIDs: [UUID] = []
@@ -5030,9 +5030,11 @@ class InventoryManager: ObservableObject {
             let displayArg: Data?? = entry.displayThumbnailProvided ? .some(entry.displayThumbnail) : .none
             // 拼完时间：新格式备份才有这一项；旧备份不动 store 上的值
             let finishedArg: Date?? = entry.patternFinishedAtProvided ? .some(entry.patternFinishedAt) : .none
+            // 封面：只有要保留本机网站图纸时不写，别的情况一律照备份写（含清空）
+            let thumbnailArg: Data?? = entry.thumbnailProvided ? .some(entry.thumbnail) : .none
             let ok = _setProjectBlobsDirectly(
                 projectId: entry.id,
-                thumbnail: .some(entry.thumbnail),
+                thumbnail: thumbnailArg,
                 finishedImage: .some(entry.finishedImage),
                 patternGridData: gridArg,
                 partsSheetData: partsArg,

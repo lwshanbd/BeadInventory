@@ -142,6 +142,12 @@ SwiftData  HistoryManager  AIServiceManager
   本机 `PatternRecents` 只记最近打开时间和默认模式。
   拼完时间**不要**再写进网格 / 零件数据：流程每一步都整份写回它们，会盖掉别的设备刚点的「拼完了」。
 
+**网站图纸**（`Managers/PatternJSONImporter.swift`）：图纸网站导出的 JSON 直接变成排好板的项目，还没对用户开放，
+入口只在 Debug 版的工作台拼图页。
+- `BeadPartsSheet.ownerQQ` 有值就是网站图纸，画水印（`PatternWatermark`）、决定备份写什么都看它。改存进度的代码时不能丢了它。
+- 备份里只留名字和豆子用量，不留图纸；恢复时不能因此清掉本机还在的图纸（`WebPatternBackupTests`）。
+- JSON 里的立体坐标本来就是散开的，没有「装好之后」的位置，3D 视图（`PartsSpaceView`）只能再拉开，合不拢。
+
 ### Data Files
 - **`allcolors.json`：运行时唯一的色表**（600 条、599 个不重复色值，跨品牌色号，
   `InventoryManager.loadAllColorsFromJSON` 读它）。要算「豆子颜色」相关的任何东西，一律用这份。

@@ -456,6 +456,7 @@ struct PartsBoardStepView: View {
                 }
             )
             .environmentObject(inventoryManager)
+            .patternWatermark()
         }
         // **按 `isPresented` 开，不按 `item` 开。** 弹窗里「上一个 / 下一个」换的是
         // `inspecting` 本身 —— `sheet(item:)` 换 item 走的是「关掉再开一个」，
@@ -478,6 +479,7 @@ struct PartsBoardStepView: View {
                     onPrevious: stepAction(from: part.id, by: -1),
                     onNext: stepAction(from: part.id, by: 1)
                 )
+                .patternWatermark()
             }
         }
         // 「拼完了」：把这个项目放进工作台的「拼完」。只看用户这一下，不看颜色勾了几个、
@@ -810,6 +812,7 @@ struct PartsBoardStepView: View {
             .onChange(of: geo.size) { _, new in canvasSize = new }
         }
         .clipped()
+        .patternWatermark()
         .animation(.easeInOut(duration: 0.2), value: note)
         .animation(.spring(response: 0.35, dampingFraction: 0.6), value: showsCheckmark)
     }
