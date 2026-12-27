@@ -1008,7 +1008,7 @@ struct ColorRowView: View {
             }
             .frame(width: 60)
 
-            // 4) 右侧数值 + delta / 充足
+            // 4) 右侧数值 + delta / 低库存 / 充足
             VStack(alignment: .trailing, spacing: 2) {
                 if sortOption == .used {
                     Text("\(used)")
@@ -1025,6 +1025,10 @@ struct ColorRowView: View {
                         Text("-\(used)")
                             .font(.system(size: 10, design: .monospaced))
                             .foregroundStyle(Theme.ColorToken.Status.warning)
+                    } else if isLowStock {
+                        Text("低库存")
+                            .font(.system(size: 10))
+                            .foregroundStyle(Theme.ColorToken.Text.tertiary)
                     } else {
                         Text("充足")
                             .font(.system(size: 10))

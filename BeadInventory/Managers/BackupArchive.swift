@@ -977,6 +977,7 @@ extension BackupArchiveReader {
             manager.purchaseRecords = purchaseRecords
             manager.currentBrandId = currentBrandId
             manager.projects = projects
+            manager.reconcileLateAddedColors()
         }
     }
 
@@ -1051,6 +1052,7 @@ extension BackupArchiveReader {
                            note: r.note)
         }
         manager.currentBrandId = m.currentBrandId
+        manager.reconcileLateAddedColors()  // 旧备份里没有后来新增的色号
         // projects 只放 metadata —— 图片走下面的直写接口。
         // 塞进 manager.projects 的 ProjectRecord 恒不带 blob（v2.0.x 起的既定约束）。
         manager.projects = m.projects.map { p in

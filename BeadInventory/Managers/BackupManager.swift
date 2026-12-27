@@ -842,6 +842,7 @@ class BackupManager {
         manager.customColors = restoredCustomColors
         manager.purchaseRecords = restoredPurchaseRecords
         manager.currentBrandId = restoredCurrentBrandId
+        manager.reconcileLateAddedColors()  // 旧备份里没有后来新增的色号
 
         // 保存到持久化存储（写入 metadata，不含 blob）
         manager.saveData()

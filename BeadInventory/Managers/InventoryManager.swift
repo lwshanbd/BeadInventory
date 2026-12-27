@@ -645,6 +645,101 @@ class InventoryManager: ObservableObject {
         }
     }
 
+    /// 色表里后来才加的卡卡色。库存条目只在建品牌那一刻生成，所以在它们之前建好的卡卡品牌
+    /// 里没有这些色号的条目：库存页看不到，补货也会静默没反应。
+    /// 以后色表再加颜色，要加进这里。
+    private static let lateAddedKakaCodes: Set<String> = Set(
+        ["KK-B173plus", "KK-B285", "KK-R126"] + (287...348).map { "KK-B\($0)" }
+    )
+
+    /// 给已有的卡卡品牌补上后来新增的色号：库存 0，直接显示。
+    ///
+    /// 只补在内存里，用户动过才写库（见 `isUntouchedLateAddedStock`）：否则每台设备升级后
+    /// 都会各写一批空条目进 iCloud，还可能抢在另一台设备填好的数量前面。
+    /// 用户自己隐藏过的色号有条目在，不会被重新翻出来。
+    ///
+    /// **跟用户自定义色号重名时合成一个，以用户的为准**：用户可能早就自己建过一个 `B348`，
+    /// 真实库存记在那上面。预设的 `B348` 不再单独出现，它名下要是有库存，并进用户那个。
+    /// 用户把自定义的删掉或改名之后，预设的再出现。
+    ///
+    /// 自定义色号、品牌或库存整批换掉之后都要调一次。
+    /// - Returns: 有没有合并过已经存下来的库存（有就需要存盘）
+    @discardableResult
+    func reconcileLateAddedColors() -> Bool {
+        let customByCode = Dictionary(
+            customColors.map { ($0.colorCode.uppercased().trimmingCharacters(in: .whitespaces), $0.mardCode) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        // 预设的 mardCode → 用户自定义的 mardCode
+        var ownCode: [String: String] = [:]
+        for color in presetColors where Self.lateAddedKakaCodes.contains(color.mardCode) {
+            ownCode[color.mardCode] = customByCode[color.kakaCode.uppercased()]
+        }
+
+        let visible = presetColors.filter { ownCode[$0.mardCode] == nil }
+        if visible.map(\.id) != beadColors.map(\.id) {
+            beadColors = visible
+        }
+
+        var didMerge = false
+        for preset in brandStocks {
+            guard let own = ownCode[preset.mardCode] else { continue }
+            let isPlaceholder = isUntouchedLateAddedStock(preset)
+            brandStocks.removeAll { $0.id == preset.id }
+            if isPlaceholder { continue }
+            didMerge = true
+            // 合并规则跟 mergeBrands 一致：数量累加，有一边没隐藏就显示
+            if let i = brandStocks.firstIndex(where: { $0.brandId == preset.brandId && $0.mardCode == own }) {
+                brandStocks[i].stock += preset.stock
+                brandStocks[i].used += preset.used
+                if !preset.isHidden { brandStocks[i].isHidden = false }
+            } else {
+                brandStocks.append(BrandStock(brandId: preset.brandId, mardCode: own, stock: preset.stock,
+                                              used: preset.used, isHidden: preset.isHidden))
+            }
+        }
+
+        let codes = beadColors.map(\.mardCode).filter(Self.lateAddedKakaCodes.contains)
+        var missing: [BrandStock] = []
+        for brand in brands where brand.colorSystem == .kaka {
+            let existing = Set(brandStocks.lazy.filter { $0.brandId == brand.id }.map(\.mardCode))
+            for code in codes where !existing.contains(code) {
+                missing.append(BrandStock(
+                    id: lateAddedStockID(brandId: brand.id, mardCode: code),
+                    brandId: brand.id,
+                    mardCode: code,
+                    stock: 0
+                ))
+            }
+        }
+        if !missing.isEmpty {
+            brandStocks.append(contentsOf: missing)
+        }
+        return didMerge
+    }
+
+    /// 重名合并之后，计划和记录里可能还写着预设的 `KK-B348`，认到用户自己的 `B348` 上。
+    private func ownColorReplacingPreset(_ code: String) -> BeadColor? {
+        guard code.hasPrefix("KK-"),
+              Self.lateAddedKakaCodes.contains(where: { $0.uppercased() == code }) else { return nil }
+        return getCustomColor(byCode: String(code.dropFirst(3)))?.toBeadColor()
+    }
+
+    /// 色表里的全部预设色。`beadColors` 是去掉重名之后真正在用的那份。
+    private lazy var presetColors: [BeadColor] = loadAllColorsFromJSON()
+
+    /// 固定 id：两台设备各自补出来的是同一条，先后写库时会认成同一条去更新，不会变成两条。
+    private func lateAddedStockID(brandId: UUID, mardCode: String) -> UUID {
+        stableUUID(for: "lateStock:\(brandId.uuidString):\(mardCode)")
+    }
+
+    /// 自动补出来、用户还没动过的条目
+    private func isUntouchedLateAddedStock(_ stock: BrandStock) -> Bool {
+        stock.stock == 0 && stock.used == 0 && !stock.isHidden
+            && Self.lateAddedKakaCodes.contains(stock.mardCode)
+            && stock.id == lateAddedStockID(brandId: stock.brandId, mardCode: stock.mardCode)
+    }
+
     func getStock(brandId: UUID, mardCode: String) -> BrandStock? {
         let index = stockPositionIndex
 
@@ -1099,6 +1194,7 @@ class InventoryManager: ObservableObject {
         }
 
         customColors[index].updatedAt = Date()
+        reconcileLateAddedColors()
         saveData()
         return true
     }
@@ -1116,6 +1212,7 @@ class InventoryManager: ObservableObject {
 
         // 删除自定义色号
         customColors.remove(at: index)
+        reconcileLateAddedColors()
 
         saveData()
         return true
@@ -2123,6 +2220,8 @@ class InventoryManager: ObservableObject {
         currentBrandId = loadedCurrentBrandId
         purchaseRecords = loadedPurchaseRecords
         beadColors = loadedBeadColors
+        // 要在 refreshBaselines 之前：补出来的条目算进基线，才不会被当成未保存的改动
+        let didMergeDuplicates = reconcileLateAddedColors()
 
         if let ids = result.projectIDsWithFinishedImage {
             projectIDsWithFinishedImage = ids
@@ -2171,6 +2270,10 @@ class InventoryManager: ObservableObject {
             UserDefaults.standard.set(true, forKey: hasExistingDataKey)
         }
         refreshBaselines()
+        // 基线记库里原来的样子，重名合并改过的条目才会被认出来写回去
+        for stock in loadedBrandStocks {
+            baselineStocksByID[stock.id] = stock
+        }
         // 库里存着上限之外的数（比如 10^18）：内存里已经收成 maxCount，但基线也是收过的值，
         // saveData 会当成没改动，库和 iCloud 里就一直留着原来的大数，同账号下没升级的设备照样崩。
         // 把这几条从基线里拿掉，下次存盘（切后台也会存）就把收过的值写回去。
@@ -2178,6 +2281,9 @@ class InventoryManager: ObservableObject {
             baselineStocksByID.removeValue(forKey: id)
         }
         fixProjectConsistency()
+        if didMergeDuplicates {
+            saveData()
+        }
         logInfo("load_data_completed", metadata: [
             "brands": brands.count,
             "stocks": brandStocks.count,
@@ -2584,6 +2690,12 @@ class InventoryManager: ObservableObject {
                         }
                     }
                     if !remoteStocksToAppend.isEmpty {
+                        // 别的设备同步来了同一个色号的真条目：自动补的空条目让位，
+                        // 不然它排在前面，用户看到的会是 0
+                        let remoteKeys = Set(remoteStocksToAppend.map { "\($0.brandId)|\($0.mardCode)" })
+                        brandStocks.removeAll {
+                            isUntouchedLateAddedStock($0) && remoteKeys.contains("\($0.brandId)|\($0.mardCode)")
+                        }
                         brandStocks.append(contentsOf: remoteStocksToAppend)
                     }
                 }
@@ -2603,6 +2715,9 @@ class InventoryManager: ObservableObject {
                         existing.stock = stock.stock
                         existing.used = stock.used
                         existing.isHidden = stock.isHidden
+                    } else if isUntouchedLateAddedStock(stock) {
+                        // 自动补的空条目只留在内存里，不写库，也不当成「被别处删掉」清走
+                        continue
                     } else if changedLocally {
                         context.insert(SDBrandStock(from: stock))
                     } else {
@@ -2962,7 +3077,7 @@ class InventoryManager: ObservableObject {
             return customColor.toBeadColor()
         }
 
-        return nil
+        return ownColorReplacingPreset(key)
     }
 
     /// 根据色号查找颜色，优先匹配指定的色号体系（避免不同品牌间色号冲突，如 B3 在卡卡和 MARD 中是不同颜色）
@@ -3011,7 +3126,7 @@ class InventoryManager: ObservableObject {
             return custom.toBeadColor()
         }
 
-        return nil
+        return ownColorReplacingPreset(code)
     }
 
     func findColorIndex(byCode code: String) -> Int? {
