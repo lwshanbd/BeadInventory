@@ -1,0 +1,28 @@
+{
+  "cli_version": "0.7.7",
+  "checkpoint_id": "fa5b87fc4035",
+  "strategy": "manual-commit",
+  "branch": "feat/parts-edit-by-cell",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "BeadInventory/Localizable.xcstrings",
+    "BeadInventory/Managers/PartsSheetGrid.swift",
+    "BeadInventory/Views/PatternHighlight/Parts/PartsListStepView.swift",
+    "CLAUDE.md"
+  ],
+  "sessions": [
+    {
+      "metadata": "/fa/5b87fc4035/0/metadata.json",
+      "transcript": "/fa/5b87fc4035/0/full.jsonl",
+      "content_hash": "/fa/5b87fc4035/0/content_hash.txt",
+      "prompt": ""
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 52,
+    "cache_creation_tokens": 110734,
+    "cache_read_tokens": 21622676,
+    "output_tokens": 35918,
+    "api_call_count": 26
+  }
+}
