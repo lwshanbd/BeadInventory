@@ -30,15 +30,18 @@ struct PartsListStepView: View {
     let rois: [CGRect]
     @Binding var parts: [BeadPart]
     let onContinue: () -> Void
+    /// 标了插件、分了组就存一次。一张图纸一两百个零件，分到一半退出不能白分。
+    let onPersist: () -> Void
     /// 这张图纸对应的项目。只用来找它的原图副本（「拼好了」要删的就是那个）。
     let projectId: UUID
     /// 用户在这一屏补了张原图。调用方据此重新裁一次工作图。
     let onSourceLoaded: () -> Void
-    /// 分区对齐模式：下一步先问要不要逐个核对，不核对就去底色，所以按钮不写「量格子」
+    /// 分区对齐模式：格子已经按区对好，下一步直接去底色。这个模式不逐个看零件，
+    /// 所以分组、镜像复制都在这一屏做，图上能圈选一批。
     var gridsReady = false
-    /// 镜像复制，交给容器做（板上的摆放要一起改）。只有分区对齐模式给：那边不一定经过「量格子」，
-    /// 镜像复制得在清单里点。nil = 不显示这个按钮。
-    var onAddMirrored: ((UUID) -> Void)?
+    /// 镜像复制和取消复制，交给容器做（板上的摆放要一起改）。只有分区对齐模式给：那边不经过「量格子」，
+    /// 得在清单里点。nil = 不显示这个按钮。
+    var onEditCopies: ((Set<UUID>, PartCopyEdit) -> Void)?
 
     @State private var selection: Set<UUID> = []
     /// 上面那块图现在摆的是第几张图纸。一次只摆一张，不拼成长条。
@@ -80,6 +83,16 @@ struct PartsListStepView: View {
     /// 放大之后想挪一下看别处，手指一落就啪地多出一个零件框，而且根本挪不了。
     /// 新建框是低频动作，不该占着默认手势。
     @State private var addingPart = false
+    /// 正处于「圈选」状态：单指在图上画一圈，圈里的零件都选中。
+    @State private var lassoing = false
+    /// 手指画出来的那一圈（屏幕坐标）。松手即清空。
+    @State private var lasso: [CGPoint] = []
+    /// 这一圈是从哪一点开始的，用来认出「换了一次拖动」：系统打断手势时不会回调 onEnded。
+    @State private var lassoStart: CGPoint?
+    /// 这一圈画到一半变成了双指缩放，作废。
+    @State private var lassoCancelled = false
+    /// 选中的这批已经分过组或复制过。再圈就是另起一批；没处理过的，再圈是往里加。
+    @State private var selectionHandled = false
     @State private var showingFinishedConfirm = false
     /// 原图副本还在不在。拼好了删掉之后这一行就消失。
     @State private var sourceBytes = 0
@@ -164,6 +177,7 @@ struct PartsListStepView: View {
             pan = .zero; lastPan = .zero
             addingPart = false
             draftRect = nil
+            lasso = []
         }
         .task { sourceBytes = PatternSourceStore.byteSize(for: projectId) }
         .alert("确认已完成拼装？", isPresented: $showingFinishedConfirm) {
@@ -281,7 +295,15 @@ struct PartsListStepView: View {
                         .position(x: box.midX, y: box.midY)
                 }
                 PartsBoxOverlay(parts: parts, page: page, selection: selection, transform: transform,
-                                override: shownOverride, overlapping: overlapping)
+                                override: shownOverride, overlapping: overlapping,
+                                groupColors: groupColors)
+
+                if lasso.count > 1 {
+                    let outline = Path { $0.addLines(lasso); $0.closeSubpath() }
+                    outline.fill(Theme.ColorToken.Morandi.honey.opacity(0.2))
+                        .overlay(outline.stroke(Theme.ColorToken.Morandi.honey, lineWidth: 2))
+                        .allowsHitTesting(false)
+                }
 
                 if let draftRect {
                     Rectangle()
@@ -296,8 +318,8 @@ struct PartsListStepView: View {
 
                 // 正好选中一个零件时，露出编辑把手：四条边中点各一个改大小，框内单指拖挪位置。
                 // 压在手势层之上，所以拖把手不会连带平移画布。
-                // 补零件时不出现：那会儿单指拖是画框，把手会抢走这个手势。
-                if !addingPart, selection.count == 1,
+                // 补零件、圈选时不出现：那会儿单指拖是在画，把手会抢走这个手势。
+                if !addingPart, !lassoing, selection.count == 1,
                    let selected = parts.first(where: { selection.contains($0.id) }),
                    selected.pageIndex == page {
                     PartEditHandles(
@@ -330,10 +352,10 @@ struct PartsListStepView: View {
             .simultaneousGesture(pinchGesture(in: geo.size))
         }
         .background(Theme.ColorToken.Surface.subtle)
-        // 处于补零件状态时给画布描一圈 —— 让「现在单指拖会画框」这件事看得见
+        // 处于补零件、圈选状态时给画布描一圈 —— 让「现在单指拖是在画」这件事看得见
         .overlay(
             Rectangle()
-                .stroke(Theme.ColorToken.Morandi.honey, lineWidth: addingPart ? 3 : 0)
+                .stroke(Theme.ColorToken.Morandi.honey, lineWidth: addingPart || lassoing ? 3 : 0)
                 .allowsHitTesting(false)
         )
         // 必须裁：图是按放大后的**最终尺寸** `.frame` + `.position` 摆的，本来就会超出画布的框 ——
@@ -360,12 +382,15 @@ struct PartsListStepView: View {
                         .onEnded { value in
                             // 补零件时不响应点选：一次拖动结束时点选手势也会跟着触发，
                             // 于是画完一个框会连带选中旁边一个（实测「已选 2 个」）。
-                            guard !addingPart else { return }
+                            // 圈选时的点选由下面的拖动手势按挪了多远来认，同一个原因。
+                            guard !addingPart, !lassoing else { return }
                             toggleHit(atNormalized: transform.normalized(value.location))
                         },
-                    DragGesture(minimumDistance: addingPart ? 12 : 4)
+                    DragGesture(minimumDistance: lassoing ? 0 : (addingPart ? 12 : 4))
                         .onChanged { value in
-                            if addingPart {
+                            if lassoing {
+                                lassoChanged(value)
+                            } else if addingPart {
                                 draftRect = CGRect(corner: value.startLocation, to: value.location)
                             } else {
                                 pan = clampPan(CGSize(
@@ -375,6 +400,10 @@ struct PartsListStepView: View {
                             }
                         }
                         .onEnded { value in
+                            if lassoing {
+                                lassoEnded(value, transform: transform)
+                                return
+                            }
                             guard addingPart else {
                                 lastPan = pan
                                 return
@@ -394,6 +423,43 @@ struct PartsListStepView: View {
             )
     }
 
+    private func lassoChanged(_ value: DragGesture.Value) {
+        if lassoStart != value.startLocation {
+            lassoStart = value.startLocation
+            lassoCancelled = false
+            lasso = [value.startLocation]
+        }
+        if pinchContentAnchor != nil { lassoCancelled = true }
+        if lassoCancelled { lasso = [] } else { lasso.append(value.location) }
+    }
+
+    /// 圈里的零件全选中。按零件的中心在不在圈里算：零件挨得近，要求整个框都在圈里的话很难圈准。
+    /// 没怎么挪就松手的算点选。
+    private func lassoEnded(_ value: DragGesture.Value, transform: PartsCanvasTransform) {
+        let drawn = lasso
+        let cancelled = lassoCancelled
+        lasso = []
+        lassoStart = nil
+        lassoCancelled = false
+        guard !cancelled else { return }
+        let box = Path { $0.addLines(drawn) }.boundingRect
+        guard drawn.count > 1, max(box.width, box.height) >= 10 else {
+            toggleHit(atNormalized: transform.normalized(value.startLocation))
+            return
+        }
+        let outline = Path { $0.addLines(drawn); $0.closeSubpath() }
+        let hits = parts.filter { part in
+            guard part.pageIndex == page else { return false }
+            let r = transform.screenRect(part.bounds)
+            return outline.contains(CGPoint(x: r.midX, y: r.midY))
+        }
+        guard let first = hits.first else { return }
+        if selectionHandled { selection.removeAll() }
+        selectionHandled = false
+        selection.formUnion(hits.map(\.id))
+        lastTappedOnImage = first.id
+    }
+
     /// 两指捏合缩放。挂在画布那一层的 ZStack 上，理由见 `preview`。
     private func pinchGesture(in size: CGSize) -> some Gesture {
         MagnifyGesture()
@@ -401,6 +467,8 @@ struct PartsListStepView: View {
                 if pinchContentAnchor == nil {
                     pinchScreenPoint = value.startLocation
                     pinchContentAnchor = unzoomed(value.startLocation, in: size)
+                    lassoCancelled = true
+                    lasso = []
                 }
                 guard let anchor = pinchContentAnchor else { return }
                 zoom = max(1, min(8, lastZoom * value.magnification))
@@ -477,6 +545,8 @@ struct PartsListStepView: View {
                             title: part.displayName(order: index),
                             order: index + 1,
                             groupName: Self.groupLabel(of: part),
+                            groupColor: groupColors[part.group],
+                            copies: gridsReady ? part.copyCount : 1,
                             image: thumbnails[part.id],
                             isSelected: selection.contains(part.id),
                             isOverlapping: overlapping.contains(part.id)
@@ -492,6 +562,18 @@ struct PartsListStepView: View {
                 .padding(Theme.Spacing.lg)
             }
         }
+    }
+
+    /// 每个分组在图上用什么颜色描框。圈了好几批之后，得在图上看得出哪些已经分过、哪些还没有。
+    /// 避开橙（选中）、红（重叠）、青（没分组）。
+    private var groupColors: [BoardPartsGroup: Color] {
+        guard gridsReady else { return [:] }
+        let palette: [Color] = [.purple, .green, .blue, .pink, .indigo, .mint]
+        var colors: [BoardPartsGroup: Color] = [.connector: .brown]
+        for (index, name) in BoardPartsGroup.customNames(in: parts).enumerated() {
+            colors[.custom(name)] = palette[index % palette.count]
+        }
+        return colors
     }
 
     /// 缩略图上写的组名。没分组的不写。
@@ -513,69 +595,61 @@ struct PartsListStepView: View {
                     .foregroundStyle(Theme.ColorToken.Morandi.honey)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
-            } else if selection.isEmpty {
+            } else if selection.isEmpty, !lassoing {
                 Text("找到 \(parts.count) 个零件。点一下选中它，然后可以删除、合并、拆开或改名。\n两指捏合放大，单指拖动移动图片。")
                     .font(.footnote)
                     .foregroundStyle(Theme.ColorToken.Text.secondary)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
             } else {
-                // 四个操作 + 计数挤一行会换行成两层（实测在默认字号下就会），
-                // 所以计数单独一行，按钮那行只放动词。
-                HStack {
-                    Text("已选 \(selection.count) 个")
-                        .font(.footnote)
-                        .foregroundStyle(Theme.ColorToken.Text.secondary)
-                    Spacer()
-                    Button("取消选择") { selection.removeAll() }
-                        .font(.footnote)
-                }
-
-                HStack(spacing: Theme.Spacing.sm) {
-                    Button(role: .destructive) { deleteSelected() } label: {
-                        Label("删除", systemImage: "trash").frame(maxWidth: .infinity)
+                // 圈选时一个都没选也占着位置，只是藏起来：底部一变高，图就会缩小、挪位，下一圈会画偏
+                selectionControls
+                    .opacity(selection.isEmpty ? 0 : 1)
+                    .allowsHitTesting(!selection.isEmpty)
+                    .accessibilityHidden(selection.isEmpty)
+                    .overlay {
+                        if selection.isEmpty {
+                            Text("在图上圈出要选择的零件")
+                                .font(.headline)
+                                .foregroundStyle(Theme.ColorToken.Text.primary)
+                        }
                     }
-                    .buttonStyle(.bordered)
-
-                    Button { mergeSelected() } label: {
-                        Label("合并", systemImage: "square.on.square").frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.bordered)
-                    .disabled(selection.count < 2
-                              || Set(parts.filter { selection.contains($0.id) }.map(\.pageIndex)).count > 1)
-
-                    Button { splitSelected() } label: {
-                        Label("拆分", systemImage: "square.split.2x1").frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.bordered)
-                    .disabled(selection.count != 1 || splitting)
-
-                    Button { beginRename() } label: {
-                        Label("改名", systemImage: "pencil").frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.bordered)
-                    .disabled(selection.count != 1)
-                }
-                .font(.footnote)
-                .lineLimit(1)
-
-                partMarks
             }
 
             // **这个按钮任何时候都在。** 以前它藏在「没选中任何零件」那一支里：
             // 补完一个零件之后它是选中状态，按钮就消失了，用户必须先点「取消选择」
             // 才能再补下一个 —— 而他压根不知道自己进了选中态，只看到按钮没了。
-            Button {
-                addingPart.toggle()
-                if addingPart { selection.removeAll() }
-            } label: {
-                Label(addingPart ? "暂不添加" : "有零件没框住？补一个",
-                      systemImage: addingPart ? "xmark" : "plus.viewfinder")
-                    .font(.footnote.weight(.medium))
-                    .frame(maxWidth: .infinity)
+            HStack(spacing: Theme.Spacing.sm) {
+                if gridsReady {
+                    Button {
+                        lassoing.toggle()
+                        lasso = []
+                        if lassoing { addingPart = false }
+                    } label: {
+                        Label(lassoing ? "结束圈选" : "圈选零件",
+                              systemImage: lassoing ? "xmark" : "lasso")
+                            .font(.footnote.weight(.medium))
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(lassoing ? Theme.ColorToken.Morandi.honey : nil)
+                }
+                Button {
+                    addingPart.toggle()
+                    if addingPart {
+                        selection.removeAll()
+                        lassoing = false
+                    }
+                } label: {
+                    Label(addingPart ? "暂不添加" : (gridsReady ? "补一个零件" : "有零件没框住？补一个"),
+                          systemImage: addingPart ? "xmark" : "plus.viewfinder")
+                        .font(.footnote.weight(.medium))
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+                .tint(addingPart ? Theme.ColorToken.Morandi.honey : nil)
             }
-            .buttonStyle(.bordered)
-            .tint(addingPart ? Theme.ColorToken.Morandi.honey : nil)
+            .lineLimit(1)
 
             if sourceBytes > 0 {
                 HStack {
@@ -600,13 +674,59 @@ struct PartsListStepView: View {
         .background(.regularMaterial)
     }
 
+    /// 选中零件之后能做的事
+    private var selectionControls: some View {
+        VStack(spacing: Theme.Spacing.md) {
+            // 四个操作 + 计数挤一行会换行成两层（实测在默认字号下就会），
+            // 所以计数单独一行，按钮那行只放动词。
+            HStack {
+                Text("已选 \(selection.count) 个")
+                    .font(.footnote)
+                    .foregroundStyle(Theme.ColorToken.Text.secondary)
+                Spacer()
+                Button("取消选择") { selection.removeAll() }
+                    .font(.footnote)
+            }
+
+            HStack(spacing: Theme.Spacing.sm) {
+                Button(role: .destructive) { deleteSelected() } label: {
+                    Label("删除", systemImage: "trash").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+
+                Button { mergeSelected() } label: {
+                    Label("合并", systemImage: "square.on.square").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+                .disabled(selection.count < 2
+                          || Set(parts.filter { selection.contains($0.id) }.map(\.pageIndex)).count > 1)
+
+                Button { splitSelected() } label: {
+                    Label("拆分", systemImage: "square.split.2x1").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+                .disabled(selection.count != 1 || splitting)
+
+                Button { beginRename() } label: {
+                    Label("改名", systemImage: "pencil").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+                .disabled(selection.count != 1)
+            }
+            .font(.footnote)
+            .lineLimit(1)
+
+            partMarks
+        }
+    }
+
     /// 插件、分组、镜像复制。分组放在这一屏是因为这里能多选：一组零件常常有十几个，
     /// 在「量格子」那屏得一个一个标。
     private var partMarks: some View {
         let chosen = parts.filter { selection.contains($0.id) }
         let allConnectors = chosen.allSatisfy(\.isConnectorPart)
-        let single = chosen.count == 1 ? chosen.first : nil
-        let copies = single?.copyCount ?? 1
+        // 还没复制过的那几个。混着选时只复制它们，全都复制过了按钮才换成「取消复制」
+        let uncopied = Set(chosen.filter { $0.copyCount == 1 }.map(\.id))
         // 选中的几个全在同一个自定义分组里，才算「现在是这一组」
         let groupName: String? = {
             guard case .custom(let name)? = chosen.first?.group,
@@ -620,6 +740,8 @@ struct PartsListStepView: View {
                     updated[index].setGroup(allConnectors ? .regular : .connector)
                 }
                 parts = updated
+                selectionHandled = true
+                onPersist()
             } label: {
                 Label("插件", systemImage: allConnectors ? "checkmark" : "puzzlepiece.extension")
                     .frame(maxWidth: .infinity)
@@ -634,6 +756,8 @@ struct PartsListStepView: View {
                     updated[index].setGroup(group)
                 }
                 parts = updated
+                selectionHandled = true
+                onPersist()
             } label: {
                 Label(groupName ?? String(localized: "分组"),
                       systemImage: groupName == nil ? "tag" : "checkmark")
@@ -642,21 +766,20 @@ struct PartsListStepView: View {
             .buttonStyle(.bordered)
             .tint(groupName == nil ? nil : Theme.ColorToken.Morandi.mauve)
 
-            if let onAddMirrored {
+            if let onEditCopies {
                 Button {
-                    if let single { onAddMirrored(single.id) }
-                } label: {
-                    Group {
-                        if copies > 1 {
-                            Label("共 \(copies) 份", systemImage: "checkmark")
-                        } else {
-                            Label("镜像复制", systemImage: "plus.square.on.square")
-                        }
+                    if uncopied.isEmpty {
+                        onEditCopies(selection, .remove)
+                    } else {
+                        onEditCopies(uncopied, .addMirrored)
                     }
-                    .frame(maxWidth: .infinity)
+                    selectionHandled = true
+                } label: {
+                    Label(uncopied.isEmpty ? "取消复制" : "镜像复制",
+                          systemImage: uncopied.isEmpty ? "xmark" : "plus.square.on.square")
+                        .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.bordered)
-                .disabled(single == nil || copies > 1)
             }
         }
         .font(.footnote)
@@ -671,6 +794,7 @@ struct PartsListStepView: View {
 
     private func toggle(_ id: UUID) {
         if selection.contains(id) { selection.remove(id) } else { selection.insert(id) }
+        selectionHandled = false
     }
 
     private func deleteSelected() {
@@ -972,6 +1096,8 @@ private struct PartsBoxOverlay: View {
     let override: PendingBoundsChange?
     /// 跟别的框重叠太多的那些框（判定见 `PartsBoxOverlap`），描红框。
     let overlapping: Set<UUID>
+    /// 分过组的零件按组描不同颜色
+    let groupColors: [BoardPartsGroup: Color]
 
     var body: some View {
         Canvas { context, _ in
@@ -993,14 +1119,14 @@ private struct PartsBoxOverlay: View {
                 } else if selected {
                     stroke = .orange
                 } else {
-                    stroke = .cyan
+                    stroke = groupColors[part.group] ?? .cyan
                 }
                 if selected {
                     context.fill(Path(roundedRect: r, cornerRadius: 2), with: .color(.orange.opacity(0.3)))
                 }
                 context.stroke(Path(roundedRect: r, cornerRadius: 2),
                                with: .color(stroke),
-                               lineWidth: (selected || isOverlapping) ? 2.5 : 1)
+                               lineWidth: (selected || isOverlapping) ? 2.5 : (groupColors[part.group] == nil ? 1 : 2))
 
                 // 序号贴在框的左上角外侧；框太靠上时贴内侧，免得跑出画面。
                 //
@@ -1294,6 +1420,10 @@ private struct PartThumbnailCell: View {
     let order: Int
     /// 在哪个分组。写在缩略图上，不然取消选择之后就看不出哪些已经分过了。
     let groupName: String?
+    /// 跟图上描框的颜色一致，nil = 不标颜色
+    let groupColor: Color?
+    /// 一共拼几份，一份的不写
+    let copies: Int
     let image: UIImage?
     let isSelected: Bool
     let isOverlapping: Bool
@@ -1335,6 +1465,18 @@ private struct PartThumbnailCell: View {
                         .lineLimit(1)
                         .foregroundStyle(Theme.ColorToken.Text.primary)
                         .padding(.horizontal, 6)
+                        .padding(.vertical, 1)
+                        .background(Capsule().fill(Theme.ColorToken.Surface.background))
+                        .overlay(Capsule().stroke(groupColor ?? .clear, lineWidth: 1.5))
+                        .padding(4)
+                }
+            }
+            .overlay(alignment: .topTrailing) {
+                if copies > 1 {
+                    Text(verbatim: "×\(copies)")
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(Theme.ColorToken.Text.primary)
+                        .padding(.horizontal, 5)
                         .padding(.vertical, 1)
                         .background(Capsule().fill(Theme.ColorToken.Surface.background))
                         .padding(4)
