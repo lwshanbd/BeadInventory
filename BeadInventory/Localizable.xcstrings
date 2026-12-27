@@ -10657,6 +10657,26 @@
         }
       }
     },
+    "入库失败" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Could Not Add to Inventory"
+          }
+        }
+      }
+    },
+    "库存未能保存，运输记录已保留，请稍后重试。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The inventory could not be saved. The shipping record was kept. Try again later."
+          }
+        }
+      }
+    },
     "确认到货" : {
       "localizations" : {
         "en" : {

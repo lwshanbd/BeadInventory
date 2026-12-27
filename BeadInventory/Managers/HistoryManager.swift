@@ -797,8 +797,8 @@ class HistoryManager: ObservableObject {
             if let beforeData = record.beforeSnapshot,
                let snapshot = try? JSONDecoder().decode(StockChangeSnapshot.self, from: beforeData) {
                 guard let code = manager.stockCode(brandId: snapshot.brandId, recordedCode: snapshot.mardCode) else { return false }
-                // 并进了别的条目：旧值是合并前那条的，直接写回会盖掉用户自己的数，只退掉变化量
-                if code != snapshot.mardCode {
+                // 之后又变过（合并过、别的设备改过、又补过货）：直接写回旧值会盖掉那些改动，只退掉变化量
+                if manager.getStock(brandId: snapshot.brandId, mardCode: code)?.stock != snapshot.newValue {
                     return manager.addStock(brandId: snapshot.brandId, mardCode: code, amount: -snapshot.changeAmount)
                 }
                 return manager.updateStock(brandId: snapshot.brandId, mardCode: code, newStock: snapshot.oldValue)

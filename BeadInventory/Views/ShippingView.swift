@@ -739,6 +739,7 @@ struct PurchaseRecordDetailView: View {
     @State private var showingEditSheet = false
     @State private var showingMoreMenu = false
     @State private var unmatchedCodes: [String] = []
+    @State private var showingArrivalFailed = false
 
     // 获取最新的记录数据
     var currentRecord: PurchaseRecord {
@@ -810,11 +811,19 @@ struct PurchaseRecordDetailView: View {
         .alert("确认到货", isPresented: $showingConfirmation) {
             Button("取消", role: .cancel) { }
             Button("确认") {
-                unmatchedCodes = inventoryManager.confirmPurchaseRecord(id: record.id)
-                if unmatchedCodes.isEmpty { dismiss() }
+                switch inventoryManager.confirmPurchaseRecord(id: record.id) {
+                case .arrived: dismiss()
+                case .unmatched(let codes): unmatchedCodes = codes
+                case .failed: showingArrivalFailed = true
+                }
             }
         } message: {
             Text("将把 \(currentRecord.colorCount) 种颜色共 \(currentRecord.totalBeads) 颗豆子添加到「\(brandName)」的库存中。")
+        }
+        .alert("入库失败", isPresented: $showingArrivalFailed) {
+            Button("确定", role: .cancel) { }
+        } message: {
+            Text("库存未能保存，运输记录已保留，请稍后重试。")
         }
         .alert("部分色号未入库", isPresented: Binding(
             get: { !unmatchedCodes.isEmpty },
@@ -1189,8 +1198,8 @@ struct AddPurchaseRecordView: View {
     }
 
     var colorsInSeries: [BeadColor] {
-        let sourceColors = selectedSeries == "#" ? inventoryManager.allBeadColors : inventoryManager.beadColors
         let system = selectedColorSystem
+        let sourceColors = selectedSeries == "#" ? inventoryManager.allBeadColors : inventoryManager.selectableColors(for: system)
         let prefixes = system.standardPrefixes
 
         return sourceColors.filter { color in
@@ -1202,7 +1211,7 @@ struct AddPurchaseRecordView: View {
             let code = color.displayCode(for: system)
 
             if selectedSeries == "#" {
-                return code.hasPrefix("#")
+                return color.mardCode.hasPrefix("#")
             } else if selectedSeries == "其他" {
                 if code.hasPrefix("#") { return false }
                 return !prefixes.contains { prefix in
@@ -1739,8 +1748,8 @@ struct AddColorToRecordSheet: View {
     }
 
     var colorsInSeries: [BeadColor] {
-        let sourceColors = selectedSeries == "#" ? inventoryManager.allBeadColors : inventoryManager.beadColors
         let system = brandColorSystem
+        let sourceColors = selectedSeries == "#" ? inventoryManager.allBeadColors : inventoryManager.selectableColors(for: system)
         let prefixes = system.standardPrefixes
 
         return sourceColors.filter { color in
@@ -1752,7 +1761,7 @@ struct AddColorToRecordSheet: View {
             let code = color.displayCode(for: system)
 
             if selectedSeries == "#" {
-                return code.hasPrefix("#")
+                return color.mardCode.hasPrefix("#")
             } else if selectedSeries == "其他" {
                 if code.hasPrefix("#") { return false }
                 return !prefixes.contains { prefix in

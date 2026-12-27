@@ -153,41 +153,95 @@ final class LateAddedColorsTests: XCTestCase {
 
     // MARK: - 两台设备各填各的
 
-    /// 自动补的那条在各设备上 id 相同，从一次干净的加载里拿到它
-    private func placeholderID() async throws -> UUID {
-        let m = try await loadManager(try makeContainer(stocks: []))
-        return try XCTUnwrap(m.getStock(brandId: kaka.id, mardCode: "KK-B348")).id
-    }
-
-    func test_edit_still_persists_when_two_devices_wrote_the_same_new_color() async throws {
-        let id = try await placeholderID()
+    func test_two_devices_filled_same_new_color_offline() async throws {
         let container = try makeContainer(stocks: [
-            BrandStock(id: id, brandId: kaka.id, mardCode: "KK-B348", stock: 200),
-            BrandStock(id: id, brandId: kaka.id, mardCode: "KK-B348", stock: 80),
+            BrandStock(brandId: kaka.id, mardCode: "KK-B348", stock: 200),
+            BrandStock(brandId: kaka.id, mardCode: "KK-B348", stock: 80),
         ])
         let m = try await loadManager(container)
         XCTAssertEqual(m.brandStocks.filter { $0.mardCode == "KK-B348" }.map(\.stock), [200])
-        m.updateStock(brandId: kaka.id, mardCode: "KK-B348", newStock: 150)
+        XCTAssertEqual(try storedCodes(container), ["KK-B348"])
 
+        // 用户改小的数不能弹回去
+        m.updateStock(brandId: kaka.id, mardCode: "KK-B348", newStock: 50)
         let reloaded = try await loadManager(container)
-        XCTAssertEqual(reloaded.getStock(brandId: kaka.id, mardCode: "KK-B348")?.stock, 150)
+        XCTAssertEqual(reloaded.getStock(brandId: kaka.id, mardCode: "KK-B348")?.stock, 50)
     }
 
-    func test_first_edit_does_not_overwrite_other_devices_count() async throws {
-        let id = try await placeholderID()
-        for remoteID in [id, UUID()] {
-            let container = try makeContainer(stocks: [])
-            let m = try await loadManager(container)
-            // 另一台设备填的 80 已经同步进库，本机界面还没刷新
-            let other = ModelContext(container)
-            other.insert(SDBrandStock(from: BrandStock(id: remoteID, brandId: kaka.id, mardCode: "KK-B348", stock: 80)))
-            try other.save()
-
-            m.addStock(brandId: kaka.id, mardCode: "KK-B348", amount: 5)
-
-            let reloaded = try await loadManager(container)
-            XCTAssertEqual(reloaded.brandStocks.filter { $0.mardCode == "KK-B348" }.map(\.stock), [80])
+    /// 另一台设备填的数已经同步进库，本机界面还没刷新，这时本机改了数
+    private func remoteWrites(_ stock: BrandStock, to container: ModelContainer, deleting code: String? = nil) throws {
+        let other = ModelContext(container)
+        if let code {
+            for row in try other.fetch(FetchDescriptor<SDBrandStock>()) where row.mardCode == code { other.delete(row) }
         }
+        other.insert(SDBrandStock(from: stock))
+        try other.save()
+    }
+
+    func test_edit_before_refresh_keeps_both_devices_changes_and_undo_is_exact() async throws {
+        let container = try makeContainer(stocks: [])
+        let m = try await loadManager(container)
+        try remoteWrites(BrandStock(brandId: kaka.id, mardCode: "KK-B348", stock: 80), to: container)
+
+        m.updateStock(brandId: kaka.id, mardCode: "KK-B348", newStock: 5)
+        XCTAssertEqual(m.getStock(brandId: kaka.id, mardCode: "KK-B348")?.stock, 85)
+        XCTAssertEqual(try storedCodes(container), ["KK-B348"])
+
+        let record = try XCTUnwrap(HistoryManager.shared.records.first)
+        let previousManager = HistoryManager.shared.inventoryManager
+        HistoryManager.shared.inventoryManager = m
+        defer { HistoryManager.shared.inventoryManager = previousManager }
+        _ = HistoryManager.shared.revert(record.id)
+        XCTAssertEqual(m.getStock(brandId: kaka.id, mardCode: "KK-B348")?.stock, 80)
+    }
+
+    func test_row_replaced_by_other_device_is_not_bounced_back() async throws {
+        let container = try makeContainer(stocks: [
+            BrandStock(brandId: kaka.id, mardCode: "KK-B348", stock: 200),
+            BrandStock(brandId: kaka.id, mardCode: "H7", stock: 300),
+        ])
+        let m = try await loadManager(container)
+        // 旧版 App 重置库存会删旧条目、建新条目
+        try remoteWrites(BrandStock(brandId: kaka.id, mardCode: "KK-B348", stock: 30), to: container, deleting: "KK-B348")
+
+        m.addStock(brandId: kaka.id, mardCode: "H7", amount: 1)
+
+        XCTAssertEqual(m.brandStocks.filter { $0.mardCode == "KK-B348" }.map(\.stock), [30])
+    }
+
+    func test_color_hidden_on_other_device_stays_hidden() async throws {
+        let container = try makeContainer(stocks: [BrandStock(brandId: kaka.id, mardCode: "H7", stock: 300)])
+        let m = try await loadManager(container)
+        try remoteWrites(BrandStock(brandId: kaka.id, mardCode: "KK-B348", stock: 0, isHidden: true), to: container)
+
+        m.addStock(brandId: kaka.id, mardCode: "H7", amount: 1)
+
+        XCTAssertEqual(m.getStock(brandId: kaka.id, mardCode: "KK-B348")?.isHidden, true)
+        let reloaded = try await loadManager(container)
+        XCTAssertEqual(reloaded.getStock(brandId: kaka.id, mardCode: "KK-B348")?.isHidden, true)
+    }
+
+    func test_empty_hidden_preset_row_does_not_hide_users_own_color() async throws {
+        let own = CustomColor(colorCode: "B285", colorHex: "123456")
+        let container = try makeContainer(stocks: [
+            BrandStock(brandId: kaka.id, mardCode: own.mardCode, stock: 0),
+            BrandStock(brandId: kaka.id, mardCode: "KK-B285", stock: 0, isHidden: true),
+        ], customs: [own])
+        let m = try await loadManager(container)
+        XCTAssertEqual(m.getStock(brandId: kaka.id, mardCode: "#B285")?.isHidden, false)
+        XCTAssertEqual(try storedCodes(container), ["#B285"])
+    }
+
+    func test_two_preset_rows_merge_into_users_color_without_double_counting() async throws {
+        let own = CustomColor(colorCode: "B348", colorHex: "123456")
+        let container = try makeContainer(stocks: [
+            BrandStock(brandId: kaka.id, mardCode: own.mardCode, stock: 500),
+            BrandStock(brandId: kaka.id, mardCode: "KK-B348", stock: 200),
+            BrandStock(brandId: kaka.id, mardCode: "KK-B348", stock: 80),
+        ], customs: [own])
+        _ = try await loadManager(container)
+        let m = try await loadManager(container)
+        XCTAssertEqual(m.brandStocks.filter { $0.mardCode == "#B348" }.map(\.stock), [700])
     }
 
     // MARK: - 到货、导入、撤回、重置都认得用户自己的那个
@@ -209,7 +263,7 @@ final class LateAddedColorsTests: XCTestCase {
             PurchaseItem(colorCode: "没有这个", quantity: 7),
         ])
         m.purchaseRecords = [record]
-        XCTAssertEqual(m.confirmPurchaseRecord(id: record.id), ["没有这个"])
+        XCTAssertEqual(m.confirmPurchaseRecord(id: record.id), .unmatched(["没有这个"]))
         XCTAssertEqual(m.getStock(brandId: kaka.id, mardCode: "#B348")?.stock, 610)
         // 没入库的留在记录里
         XCTAssertEqual(m.purchaseRecords.first?.items.map(\.colorCode), ["没有这个"])
@@ -219,6 +273,9 @@ final class LateAddedColorsTests: XCTestCase {
         // 撤回合并前的旧记录时，用它换算出现在的条目
         XCTAssertEqual(m.stockCode(brandId: kaka.id, recordedCode: "KK-B348"), "#B348")
         XCTAssertNil(m.stockCode(brandId: kaka.id, recordedCode: "没有这个"))
+        // MARD 的 B8 是绿色，卡卡的 B8 是近黑色（H6）。不能把前者记到后者上
+        m.brandStocks.append(BrandStock(brandId: kaka.id, mardCode: "H6", stock: 0))
+        XCTAssertNil(m.stockCode(brandId: kaka.id, recordedCode: "B8"))
 
         m.currentBrandId = kaka.id
         m.resetAllStock(to: 30)
@@ -241,7 +298,12 @@ final class LateAddedColorsTests: XCTestCase {
 
     func test_background_refresh_still_applies_with_placeholders() async throws {
         let container = try makeContainer(stocks: [BrandStock(brandId: kaka.id, mardCode: "H7", stock: 300)])
+        // 多几个卡卡品牌，补出来的空条目超过 200 条、库里只有 1 条：不能被当成「库存骤降」拦下
+        let context = ModelContext(container)
+        for i in 0..<4 { context.insert(SDBrand(from: Brand(name: "卡卡\(i)", colorSystem: .kaka))) }
+        try context.save()
         let m = try await loadManager(container)
+        XCTAssertGreaterThan(m.brandStocks.count, 200)
         let other = ModelContext(container)
         try other.fetch(FetchDescriptor<SDBrandStock>()).first?.stock = 250
         try other.save()

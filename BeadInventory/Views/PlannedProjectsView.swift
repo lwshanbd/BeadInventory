@@ -2772,7 +2772,7 @@ struct MultiProjectStockCheckSheet: View {
             }
 
             for item in usage {
-                usageDict[item.colorCode, default: 0] += item.quantity
+                usageDict[inventoryManager.currentMardCode(for: item.colorCode), default: 0] += item.quantity
             }
         }
 
@@ -2926,7 +2926,7 @@ struct ReplenishSuggestionSheet: View {
                 usage = project.beadUsage
             }
             for item in usage {
-                usageDict[item.colorCode, default: 0] += item.quantity
+                usageDict[inventoryManager.currentMardCode(for: item.colorCode), default: 0] += item.quantity
             }
         }
         return usageDict
@@ -2959,7 +2959,7 @@ struct ReplenishSuggestionSheet: View {
         for record in inventoryManager.purchaseRecords {
             if record.brandId == brandId {
                 for item in record.items {
-                    if item.colorCode == colorCode {
+                    if inventoryManager.currentMardCode(for: item.colorCode) == colorCode {
                         total += item.quantity
                     }
                 }

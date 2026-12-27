@@ -20,8 +20,8 @@ struct AddInventoryView: View {
 
     var colorsInSeries: [BeadColor] {
         // 自定义色号使用 allBeadColors
-        let sourceColors = selectedSeries == "#" ? inventoryManager.allBeadColors : inventoryManager.beadColors
         let system = currentSystem
+        let sourceColors = selectedSeries == "#" ? inventoryManager.allBeadColors : inventoryManager.selectableColors(for: system)
         let prefixes = system.standardPrefixes
 
         return sourceColors.filter { color in
@@ -33,7 +33,7 @@ struct AddInventoryView: View {
             let code = color.displayCode(for: system)
 
             if selectedSeries == "#" {
-                return code.hasPrefix("#")
+                return color.mardCode.hasPrefix("#")
             } else if selectedSeries == "其他" {
                 if code.hasPrefix("#") { return false }
                 return !prefixes.contains { prefix in

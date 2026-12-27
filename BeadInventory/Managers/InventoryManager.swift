@@ -525,7 +525,7 @@ class InventoryManager: ObservableObject {
         let sourceStocks = brandStocks.filter { $0.brandId == sourceBrandId }
         for sourceStock in sourceStocks {
             // 自动补的空条目没有内容，搬过去只会把目标品牌里隐藏的颜色翻出来
-            if isUntouchedLateAddedStock(sourceStock) { continue }
+            if isUntouchedPlaceholder(sourceStock) { continue }
             if let targetIndex = brandStocks.firstIndex(where: {
                 $0.brandId == targetBrandId && $0.mardCode == sourceStock.mardCode
             }) {
@@ -656,7 +656,7 @@ class InventoryManager: ObservableObject {
 
     /// 给已有的卡卡品牌补上后来新增的色号：库存 0，直接显示。
     ///
-    /// 只补在内存里，用户动过才写库（见 `isUntouchedLateAddedStock`）：否则每台设备升级后
+    /// 只补在内存里，用户动过才写库（见 `isUntouchedPlaceholder`）：否则每台设备升级后
     /// 都会各写一批空条目进 iCloud，还可能抢在另一台设备填好的数量前面。
     /// 用户自己隐藏过的色号有条目在，不会被重新翻出来。
     ///
@@ -666,7 +666,7 @@ class InventoryManager: ObservableObject {
     ///
     /// 自定义色号、品牌或库存整批换掉之后都要调一次。`saveData` 里并入远端数据时没有调，
     /// 靠随后的重新加载补上。
-    /// - Returns: 有没有合并过已经存下来的库存（有就需要存盘）
+    /// - Returns: 有没有动过原有的库存条目（有就需要存盘）
     @discardableResult
     func reconcileLateAddedColors() -> Bool {
         let customByCode = Dictionary(
@@ -684,135 +684,145 @@ class InventoryManager: ObservableObject {
             beadColors = visible
         }
 
-        var didMerge = false
-        for preset in brandStocks {
-            guard let own = ownCode[preset.mardCode] else { continue }
-            didMerge = true
-            if isUntouchedLateAddedStock(preset) {
-                brandStocks.removeAll { $0.id == preset.id }
-            } else if let i = brandStocks.firstIndex(where: { $0.id == preset.id }) {
-                // 只换色号、不换 id：存盘时就是改这一行。该品牌下已经有用户自己那条的话，
-                // 下面按重复行合到一起；没有的话它就是那条，数量不会丢。
-                brandStocks[i] = BrandStock(id: preset.id, brandId: preset.brandId, mardCode: own,
-                                            stock: preset.stock, used: preset.used, isHidden: preset.isHidden)
-            }
-        }
-        if mergeDuplicateRows(ownCodes: Set(ownCode.values)) {
-            didMerge = true
-        }
+        let didMerge = mergeLateAddedRows(ownCode: ownCode)
 
         let codes = beadColors.map(\.mardCode).filter(Self.lateAddedKakaCodes.contains)
         var missing: [BrandStock] = []
-        // 并给自定义色号的条目沿用了原来的 id，用户再把它改名时，不能让两条占同一个 id
-        let usedIDs = Set(brandStocks.map(\.id))
         for brand in brands where brand.colorSystem == .kaka {
             let existing = Set(brandStocks.lazy.filter { $0.brandId == brand.id }.map(\.mardCode))
             for code in codes where !existing.contains(code) {
-                let id = lateAddedStockID(brandId: brand.id, mardCode: code)
-                missing.append(BrandStock(
-                    id: usedIDs.contains(id) ? UUID() : id,
-                    brandId: brand.id,
-                    mardCode: code,
-                    stock: 0
-                ))
+                missing.append(BrandStock(brandId: brand.id, mardCode: code, stock: 0))
             }
         }
         if !missing.isEmpty {
+            unsavedPlaceholderIDs.formUnion(missing.map(\.id))
             brandStocks.append(contentsOf: missing)
         }
         return didMerge
     }
 
-    /// 同一品牌、同一色号有两条不同 id 的条目时合成一条。只管新增色号和顶替它们的自定义色号。
+    /// 把该合成一条的库存合起来。只管后来新增的色号和顶替它们的自定义色号。
     ///
-    /// - 新增色号：两台设备在同步前各填了一次，多半填的是同一批豆子，取大的那个，不相加。
-    /// - 自定义色号：一条是用户自己的，一条是预设并过来的，相加（跟 `mergeBrands` 一致）。
-    ///
-    /// 留 id 最小的那条：几台设备各自合并时删的是同一条，不会两条都被删掉。
-    private func mergeDuplicateRows(ownCodes: Set<String>) -> Bool {
-        var groups: [String: [BrandStock]] = [:]
-        for stock in brandStocks where Self.lateAddedKakaCodes.contains(stock.mardCode) || ownCodes.contains(stock.mardCode) {
-            groups["\(stock.brandId)|\(stock.mardCode)", default: []].append(stock)
+    /// - 新增色号有多条：两台设备在同步前各填了一次，多半填的是同一批豆子，取大的，不相加。
+    ///   留 id 最小的那条：几台设备各自合并时删的是同一条，不会全被删掉。
+    /// - 预设被用户的同名色号顶替：数量并进用户那条。用户那条还没有（没同步到）就把预设这条
+    ///   改成用户的色号，不新建，存盘时改的就是原来那一行。
+    private func mergeLateAddedRows(ownCode: [String: String]) -> Bool {
+        func key(_ stock: BrandStock) -> String { "\(stock.brandId)|\(stock.mardCode)" }
+        var stocks = brandStocks
+
+        let presetRows = Dictionary(grouping: stocks.filter { Self.lateAddedKakaCodes.contains($0.mardCode) }, by: key)
+        for rows in presetRows.values where rows.count > 1 || ownCode[rows[0].mardCode] != nil {
+            let real = rows.filter { !isUntouchedPlaceholder($0) }.sorted { $0.id.uuidString < $1.id.uuidString }
+            let position = stocks.firstIndex { key($0) == key(rows[0]) }!
+            stocks.removeAll { key($0) == key(rows[0]) }
+            guard let first = real.first else { continue }
+            let preset = real.dropFirst().reduce(first, Self.largerOfEach)
+            guard let own = ownCode[preset.mardCode] else {
+                stocks.insert(preset, at: position)
+                logMerge(real, into: preset)
+                continue
+            }
+            if let i = stocks.firstIndex(where: { $0.brandId == preset.brandId && $0.mardCode == own }) {
+                let before = stocks[i]
+                // 预设那条是空的就只去掉它，用户那条（包括隐不隐藏）原样不动
+                if preset.stock == 0 && preset.used == 0 { continue }
+                stocks[i] = Self.sum(before, preset)
+                logMerge([before] + real, into: stocks[i])
+            } else {
+                let moved = BrandStock(id: preset.id, brandId: preset.brandId, mardCode: own,
+                                       stock: preset.stock, used: preset.used, isHidden: preset.isHidden)
+                stocks.insert(moved, at: position)
+                logMerge(real, into: moved)
+            }
         }
-        var didMerge = false
-        for rows in groups.values where rows.count > 1 {
+
+        // 上面「改成用户的色号」之后，用户自己那条才同步过来：两条都是真数，相加
+        let ownCodes = Set(ownCode.values)
+        let ownRows = Dictionary(grouping: stocks.filter { ownCodes.contains($0.mardCode) }, by: key)
+        for rows in ownRows.values where rows.count > 1 {
             let sorted = rows.sorted { $0.id.uuidString < $1.id.uuidString }
-            var kept = sorted[0]
-            for other in sorted.dropFirst() {
-                if ownCodes.contains(kept.mardCode) {
-                    kept.stock += other.stock
-                    kept.used += other.used
-                    kept.isHidden = kept.isHidden && other.isHidden
-                } else {
-                    kept = Self.largerOfEach(kept, other)
-                }
-            }
-            let dropped = Set(sorted.dropFirst().map(\.id))
-            brandStocks.removeAll { dropped.contains($0.id) }
-            if let i = brandStocks.firstIndex(where: { $0.id == kept.id }) {
-                brandStocks[i] = kept
-            }
-            didMerge = true
-            // 改了用户的库存，留下合并前后的数，用户来问时查得到
-            logInfo("late_color_stock_merged", metadata: [
-                "brandId": "\(kept.brandId)",
-                "mardCode": kept.mardCode,
-                "before": rows.map { "\($0.stock)/\($0.used)" }.joined(separator: " + "),
-                "after": "\(kept.stock)/\(kept.used)"
-            ])
+            let merged = sorted.dropFirst().reduce(sorted[0], Self.sum)
+            let position = stocks.firstIndex { key($0) == key(merged) }!
+            stocks.removeAll { key($0) == key(merged) }
+            stocks.insert(merged, at: position)
+            logMerge(rows, into: merged)
         }
-        return didMerge
+
+        guard stocks != brandStocks else { return false }
+        brandStocks = stocks
+        return true
     }
 
-    /// 同一条库存在两处的值不一样、又分不出先后时，取大的。谁先谁后结果都一样，各设备能对上。
+    /// 改了用户的库存，留下合并前后的数，用户来问时查得到
+    private func logMerge(_ rows: [BrandStock], into merged: BrandStock) {
+        logInfo("late_color_stock_merged", metadata: [
+            "brandId": "\(merged.brandId)",
+            "mardCode": merged.mardCode,
+            "before": rows.map { "\($0.mardCode) \($0.stock)/\($0.used)" }.joined(separator: " + "),
+            "after": "\(merged.stock)/\(merged.used)"
+        ])
+    }
+
+    /// 两条合成一条时的隐藏状态：空的那条不参与决定，免得把用户隐藏的颜色翻出来。
+    private static func mergedHidden(_ a: BrandStock, _ b: BrandStock) -> Bool {
+        func isEmpty(_ s: BrandStock) -> Bool { s.stock == 0 && s.used == 0 }
+        switch (isEmpty(a), isEmpty(b)) {
+        case (true, true): return a.isHidden || b.isHidden
+        case (true, false): return b.isHidden
+        case (false, true): return a.isHidden
+        case (false, false): return a.isHidden && b.isHidden
+        }
+    }
+
     private static func largerOfEach(_ a: BrandStock, _ b: BrandStock) -> BrandStock {
         var result = a
         result.stock = max(a.stock, b.stock)
         result.used = max(a.used, b.used)
-        result.isHidden = a.isHidden && b.isHidden
+        result.isHidden = mergedHidden(a, b)
         return result
     }
 
-    /// 库里可能有几行 id 相同（两台设备同步前各写了一次，CloudKit 不保证唯一）。
-    /// 内存里必须只留一条：改的是第一条、比对基线用的是最后一条，两条都在的话改动会存不上。
-    private static func collapsingSameID(_ stocks: [BrandStock]) -> [BrandStock] {
-        var position: [UUID: Int] = [:]
-        var result: [BrandStock] = []
-        result.reserveCapacity(stocks.count)
-        for stock in stocks {
-            if let i = position[stock.id] {
-                result[i] = largerOfEach(result[i], stock)
-            } else {
-                position[stock.id] = result.count
-                result.append(stock)
-            }
-        }
+    private static func sum(_ a: BrandStock, _ b: BrandStock) -> BrandStock {
+        var result = a
+        result.stock += b.stock
+        result.used += b.used
+        result.isHidden = mergedHidden(a, b)
         return result
     }
 
-    /// 顶替了预设色的那些自定义色号。按卡卡体系列「有效色号」时，要跟 `beadColors` 一起算。
-    var customColorsReplacingPresets: [BeadColor] {
+    /// 某个色号体系下能选、能认的颜色。卡卡要算上顶替了预设的同名自定义色号，它们不在 `beadColors` 里。
+    func selectableColors(for system: ColorSystem) -> [BeadColor] {
+        guard system == .kaka else { return beadColors }
         let presetCodes = Set(Self.lateAddedKakaCodes.map { $0.uppercased() })
-        return customColors
+        return beadColors + customColors
             .filter { presetCodes.contains("KK-\($0.colorCode.uppercased())") }
             .map { $0.toBeadColor() }
     }
 
     /// 要写进备份的库存：自动补的空条目不写，恢复时会重新补。
     var brandStocksForBackup: [BrandStock] {
-        brandStocks.filter { !isUntouchedLateAddedStock($0) }
+        brandStocks.filter { !isUntouchedPlaceholder($0) }
     }
 
-    /// 记录里写的色号现在对应哪条库存：先按原样找，找不到再换算（重名合并过的、
-    /// 粘贴时色表里还没有这个色号的）。真没有就返回 nil。
+    /// 记录里写的色号现在对应哪条库存。先按 mardCode 认（重名合并过的也认得），
+    /// 完全认不出才当成品牌自己的色号换算（粘贴时色表里还没有的，存的是原样）。
+    ///
+    /// 顺序不能反：MARD 的 B8 是绿色，卡卡的 B8 是近黑色。认得出是 MARD 的 B8、
+    /// 但品牌下没有，就是没有，不能换成另一种颜色。
     func stockCode(brandId: UUID?, recordedCode: String) -> String? {
         func hasRow(_ code: String) -> Bool {
             brandStocks.contains { $0.brandId == brandId && $0.mardCode == code }
         }
         if hasRow(recordedCode) { return recordedCode }
         let system = brands.first { $0.id == brandId }?.colorSystem ?? .mard
-        let candidates = [findColor(byCode: recordedCode, preferSystem: system), findColor(byMardCode: recordedCode)]
-        return candidates.lazy.compactMap { $0?.mardCode }.first(where: hasRow)
+        let color = findColor(byMardCode: recordedCode) ?? findColor(byCode: recordedCode, preferSystem: system)
+        return color.flatMap { hasRow($0.mardCode) ? $0.mardCode : nil }
+    }
+
+    /// 计划、运输记录里存的色号换成现在用的 mardCode，汇总和比较之前用。
+    func currentMardCode(for recordedCode: String) -> String {
+        findColor(byCode: recordedCode)?.mardCode ?? recordedCode
     }
 
     /// 重名合并之后，计划和记录里可能还写着预设的 `KK-B348`，认到用户自己的 `B348` 上。
@@ -825,21 +835,12 @@ class InventoryManager: ObservableObject {
     /// 色表里的全部预设色。`beadColors` 是去掉重名之后真正在用的那份。
     private lazy var presetColors: [BeadColor] = loadAllColorsFromJSON()
 
-    /// 固定 id：两台设备各自补出来的是同一条，另一台写的已经同步过来时，会认成同一条去更新。
-    /// 两台都没同步就各自写了，库里仍会有两行同 id 的，读的时候由 `collapsingSameID` 合成一条。
-    private func lateAddedStockID(brandId: UUID, mardCode: String) -> UUID {
-        stableUUID(for: "lateStock:\(brandId.uuidString):\(mardCode)")
-    }
-
-    /// 自动补出来的条目，不管用户动没动过
-    private func isLateAddedStock(_ stock: BrandStock) -> Bool {
-        Self.lateAddedKakaCodes.contains(stock.mardCode)
-            && stock.id == lateAddedStockID(brandId: stock.brandId, mardCode: stock.mardCode)
-    }
+    /// 自动补出来、还从没写过库的条目 id。
+    private var unsavedPlaceholderIDs: Set<UUID> = []
 
     /// 自动补出来、用户还没动过的条目
-    private func isUntouchedLateAddedStock(_ stock: BrandStock) -> Bool {
-        stock.stock == 0 && stock.used == 0 && !stock.isHidden && isLateAddedStock(stock)
+    private func isUntouchedPlaceholder(_ stock: BrandStock) -> Bool {
+        stock.stock == 0 && stock.used == 0 && !stock.isHidden && unsavedPlaceholderIDs.contains(stock.id)
     }
 
     func getStock(brandId: UUID, mardCode: String) -> BrandStock? {
@@ -1186,6 +1187,17 @@ class InventoryManager: ObservableObject {
         brandStocks[index].used = 0
 
         saveData()
+    }
+
+    /// 在某个品牌里启用自定义色号。已经启用的不动，免得把库存清零；
+    /// 品牌下没有条目的（旧版重置库存会把它删掉）补一条。
+    func enableCustomColor(brandId: UUID, mardCode: String) {
+        if let stock = getStock(brandId: brandId, mardCode: mardCode) {
+            if stock.isHidden { unhideColor(brandId: brandId, mardCode: mardCode, defaultStock: 0) }
+        } else {
+            brandStocks.append(BrandStock(brandId: brandId, mardCode: mardCode, stock: 0))
+            saveData()
+        }
     }
 
     /// 批量取消隐藏色号
@@ -2235,7 +2247,7 @@ class InventoryManager: ObservableObject {
         customColorsLoadedSuccessfully = result.customColors != nil
 
         let loadedBrands = result.brands ?? brands
-        let loadedBrandStocks = Self.collapsingSameID(result.brandStocks ?? brandStocks)
+        let loadedBrandStocks = result.brandStocks ?? brandStocks
         let loadedProjects = result.projects ?? projects
         let loadedCustomColors = result.customColors ?? customColors
         var loadedCurrentBrandId = initialCurrentBrandId
@@ -2281,7 +2293,7 @@ class InventoryManager: ObservableObject {
                 && !loadedBrands.isEmpty
                 && loadedBrands.count * 2 < snapshot.brands.count
             // 自动补的空条目不在库里，算进来会把正常的结果误判成骤降
-            let previousStockCount = snapshot.brandStocks.lazy.filter { !self.isUntouchedLateAddedStock($0) }.count
+            let previousStockCount = snapshot.brandStocks.lazy.filter { !self.isUntouchedPlaceholder($0) }.count
             let suspiciousStockDrop = previousStockCount >= 200
                 && !loadedBrandStocks.isEmpty
                 && loadedBrandStocks.count * 2 < previousStockCount
@@ -2385,7 +2397,8 @@ class InventoryManager: ObservableObject {
         refreshBaselines()
         // 库存基线 = 库里读出来的原样 + 自动补的空条目。合并改过的条目不能进基线，
         // 否则存盘时认不出要写回去。
-        baselineStocksByID = makeMapByID(brandStocks.filter(isUntouchedLateAddedStock) + loadedBrandStocks)
+        baselineStocksByID = makeMapByID(brandStocks.filter(isUntouchedPlaceholder) + loadedBrandStocks)
+        unsavedPlaceholderIDs.formIntersection(brandStocks.map(\.id))
         // 库里存着上限之外的数（比如 10^18）：内存里已经收成 maxCount，但基线也是收过的值，
         // saveData 会当成没改动，库和 iCloud 里就一直留着原来的大数，同账号下没升级的设备照样崩。
         // 把这几条从基线里拿掉，下次存盘（切后台也会存）就把收过的值写回去。
@@ -2657,6 +2670,64 @@ class InventoryManager: ObservableObject {
         _ = saveDataReportingOutcome()
     }
 
+    /// 存盘时把库里新出现的（别的设备同步来的）库存并进内存。
+    ///
+    /// 新增色号可能两边都有条目：以库里的数为底，加上本机还没存的变化量，两边的改动都不丢，
+    /// 历史里记的变化量也对得上。原地改，不挪动数组下标。
+    private func mergeRemoteStocks(
+        _ remoteStocks: [SDBrandStock],
+        existingStockByID: [UUID: SDBrandStock],
+        context: ModelContext
+    ) {
+        func key(_ stock: BrandStock) -> String { "\(stock.brandId)|\(stock.mardCode)" }
+        var stocks = brandStocks
+        var position: [String: Int] = [:]
+        for (i, stock) in stocks.enumerated()
+        where Self.lateAddedKakaCodes.contains(stock.mardCode) && position[key(stock)] == nil {
+            position[key(stock)] = i
+        }
+        for sdRemote in remoteStocks {
+            let remote = sdRemote.toStruct()
+            guard let i = position[key(remote)] else {
+                if Self.lateAddedKakaCodes.contains(remote.mardCode) { position[key(remote)] = stocks.count }
+                stocks.append(remote)
+                continue
+            }
+            let local = stocks[i]
+            if isUntouchedPlaceholder(local) {
+                stocks[i] = remote
+                continue
+            }
+            // 本机这条上次存的样子；自动补的从 0 算起
+            let saved = unsavedPlaceholderIDs.contains(local.id)
+                ? BrandStock(id: local.id, brandId: local.brandId, mardCode: local.mardCode, stock: 0)
+                : baselineStocksByID[local.id] ?? local
+            var merged: BrandStock
+            if let sdLocal = existingStockByID[local.id] {
+                // 两条都在库里：合成一条，留 id 小的（跟 mergeLateAddedRows 同一个规则）
+                merged = Self.largerOfEach(saved, remote)
+                if remote.id.uuidString < local.id.uuidString {
+                    merged = BrandStock(id: remote.id, brandId: merged.brandId, mardCode: merged.mardCode,
+                                        stock: merged.stock, used: merged.used, isHidden: merged.isHidden)
+                    context.delete(sdLocal)
+                } else {
+                    context.delete(sdRemote)
+                }
+            } else {
+                // 本机这条不在库里（还没写过，或者已被别的设备换掉）：以远端那条为准
+                merged = remote
+            }
+            merged.stock += local.stock - saved.stock
+            merged.used += local.used - saved.used
+            if local.isHidden != saved.isHidden || local.stock != saved.stock || local.used != saved.used {
+                merged.isHidden = local.isHidden
+            }
+            stocks[i] = merged
+            logMerge([local, remote], into: merged)
+        }
+        brandStocks = stocks
+    }
+
     /// 与 `saveData()` 同一实现，但**报告结果**。
     ///
     /// 给必须知道"到底写没写进去"的调用方用（目前是归档恢复）。
@@ -2794,42 +2865,20 @@ class InventoryManager: ObservableObject {
 
                 // 2. 库存
                 let existingStocks = try context.fetch(FetchDescriptor<SDBrandStock>())
-                // 同一个 id 可能有几行（见 `collapsingSameID`）。改的时候每一行都写成一样的值，
-                // 不删多余的：几台设备各删各的，可能把几行全删光。
-                let existingStocksByID = Dictionary(grouping: existingStocks, by: \.id)
+                let existingStockByID = Dictionary(existingStocks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
                 let localStockByID = makeMapByID(brandStocks)
 
                 if stocksLoadedSuccessfully {
-                    var remoteStocks: [BrandStock] = []
+                    var remoteStocks: [SDBrandStock] = []
                     for sdStock in existingStocks where localStockByID[sdStock.id] == nil {
                         if baselineStocksByID[sdStock.id] != nil {
                             context.delete(sdStock)
                         } else {
-                            remoteStocks.append(sdStock.toStruct())
+                            remoteStocks.append(sdStock)
                         }
                     }
-                    for remote in Self.collapsingSameID(remoteStocks) {
-                        // 别的设备同步来了同一个色号的条目，本机这条还没写过库（自动补的，
-                        // 用户可能刚填过数）：换成远端那条，数量取大的。原地换，不挪动数组下标。
-                        if let i = brandStocks.firstIndex(where: {
-                            $0.brandId == remote.brandId && $0.mardCode == remote.mardCode
-                                && existingStocksByID[$0.id] == nil && isLateAddedStock($0)
-                        }) {
-                            brandStocks[i] = Self.largerOfEach(remote, brandStocks[i])
-                        } else {
-                            brandStocks.append(remote)
-                        }
-                    }
-                }
-
-                // 自动补的条目本机从没写过库，库里却已经有别的设备填好的数：取大的，
-                // 不能拿本机从 0 填起的数盖掉它。
-                for i in brandStocks.indices where isLateAddedStock(brandStocks[i]) {
-                    let id = brandStocks[i].id
-                    guard let rows = existingStocksByID[id],
-                          let baseline = baselineStocksByID[id], isUntouchedLateAddedStock(baseline) else { continue }
-                    for row in rows.map({ $0.toStruct() }) where row != baseline {
-                        brandStocks[i] = Self.largerOfEach(brandStocks[i], row)
+                    if !remoteStocks.isEmpty {
+                        mergeRemoteStocks(remoteStocks, existingStockByID: existingStockByID, context: context)
                     }
                 }
 
@@ -2838,19 +2887,17 @@ class InventoryManager: ObservableObject {
                     let baseline = baselineStocksByID[stock.id]
                     let changedLocally = baseline == nil || baseline != stock
 
-                    if let rows = existingStocksByID[stock.id] {
-                        for existing in rows {
-                            // 库里还是上限之外的数（比如别的设备同步过来的），就算本地没改也写回收过的值
-                            let storedOutOfRange = existing.stock != BrandStock.clamped(existing.stock)
-                                || existing.used != BrandStock.clamped(existing.used)
-                            guard changedLocally || storedOutOfRange else { continue }
-                            existing.brandId = stock.brandId
-                            existing.mardCode = stock.mardCode
-                            existing.stock = stock.stock
-                            existing.used = stock.used
-                            existing.isHidden = stock.isHidden
-                        }
-                    } else if isUntouchedLateAddedStock(stock) {
+                    if let existing = existingStockByID[stock.id] {
+                        // 库里还是上限之外的数（比如别的设备同步过来的），就算本地没改也写回收过的值
+                        let storedOutOfRange = existing.stock != BrandStock.clamped(existing.stock)
+                            || existing.used != BrandStock.clamped(existing.used)
+                        guard changedLocally || storedOutOfRange else { continue }
+                        existing.brandId = stock.brandId
+                        existing.mardCode = stock.mardCode
+                        existing.stock = stock.stock
+                        existing.used = stock.used
+                        existing.isHidden = stock.isHidden
+                    } else if isUntouchedPlaceholder(stock) {
                         // 自动补的空条目只留在内存里，不写库，也不当成「被别处删掉」清走
                         continue
                     } else if changedLocally {
@@ -3047,6 +3094,8 @@ class InventoryManager: ObservableObject {
                 //（它们读到的是保存前的旧数据，一应用会把刚保存的编辑从内存里抹掉）。
                 persistentWriteGeneration &+= 1
                 refreshBaselines()
+                // 用户动过的已经写进库了，从此就是普通条目
+                unsavedPlaceholderIDs.subtract(brandStocks.filter { !isUntouchedPlaceholder($0) }.map(\.id))
                 saveCurrentBrandId()
                 savePurchaseRecords()
 
@@ -5580,11 +5629,19 @@ class InventoryManager: ObservableObject {
     }
 
     /// 确认购买记录到货（添加到库存并删除记录）
-    /// - Returns: 没能加进库存的色号。它们留在运输记录里，由调用方告诉用户。
+    enum PurchaseArrival: Equatable {
+        case arrived
+        /// 这些色号没能加进库存，留在运输记录里
+        case unmatched([String])
+        /// 没存上，库存和运输记录都没动
+        case failed
+    }
+
     @discardableResult
-    func confirmPurchaseRecord(id: UUID) -> [String] {
-        guard let recordIndex = purchaseRecords.firstIndex(where: { $0.id == id }) else { return [] }
+    func confirmPurchaseRecord(id: UUID) -> PurchaseArrival {
+        guard let recordIndex = purchaseRecords.firstIndex(where: { $0.id == id }) else { return .arrived }
         let record = purchaseRecords[recordIndex]
+        let stocksBefore = brandStocks
 
         // 批量将购买的物品添加到库存（不记录单独的历史）
         var arrived: [PurchaseItem] = []
@@ -5606,8 +5663,13 @@ class InventoryManager: ObservableObject {
         }
 
         if !arrived.isEmpty {
-            // 一次性保存所有库存变更
-            saveData()
+            // 一次性保存所有库存变更。没存上就退回去、留着记录，不能当成已到货
+            let outcome = saveDataReportingOutcome()
+            if modelContext != nil, !outcome.isPersisted {
+                brandStocks = stocksBefore
+                logError("purchase_arrival_not_persisted", metadata: ["outcome": outcome.kind])
+                return .failed
+            }
 
             // 记录历史（只记录一次汇总，只算真的加进去的）
             // 注意：entityName 是持久化数据（HistoryRecord），不可本地化，以保证 iCloud 同步一致性
@@ -5624,7 +5686,7 @@ class InventoryManager: ObservableObject {
             logWarning("purchase_arrival_unmatched", metadata: ["codes": unmatched.map(\.colorCode).joined(separator: ",")])
         }
         savePurchaseRecords()
-        return unmatched.map(\.colorCode)
+        return unmatched.isEmpty ? .arrived : .unmatched(unmatched.map(\.colorCode))
     }
 
     /// 更新购买记录
@@ -5659,20 +5721,21 @@ class InventoryManager: ObservableObject {
         // 注意：brandName 用于 entityName（持久化数据），不可本地化，以保证 iCloud 同步一致性
         let brandName = brands.first(where: { $0.id == brandId })?.name ?? "未知品牌"
 
-        // 自定义色号不在 beadColors 里，单独重置，不然它们会从这个品牌里消失
+        // 原有条目原地重置，不换 id：换了的话，别的设备会当成一条旧的、一条新的
         let customCodes = Set(customColors.map(\.mardCode))
-        let customStocks = brandStocks.filter { $0.brandId == brandId && customCodes.contains($0.mardCode) }
-        // 清除当前品牌的所有库存记录
+        let colorSystem = brands.first(where: { $0.id == brandId })?.colorSystem ?? .mard
+        let presetCodes = beadColors.filter { $0.hasCode(for: colorSystem) }.map(\.mardCode)
+        var existing = Dictionary(brandStocks.filter { $0.brandId == brandId }.map { ($0.mardCode, $0) },
+                                  uniquingKeysWith: { first, _ in first })
         brandStocks.removeAll { $0.brandId == brandId }
-        for stock in customStocks {
+        for code in presetCodes {
+            let id = existing.removeValue(forKey: code)?.id ?? UUID()
+            brandStocks.append(BrandStock(id: id, brandId: brandId, mardCode: code, stock: amount, used: 0))
+        }
+        for stock in existing.values where customCodes.contains(stock.mardCode) {
             // 隐藏的色号约定库存为 0（见 hideColor）
             brandStocks.append(BrandStock(id: stock.id, brandId: brandId, mardCode: stock.mardCode,
                                           stock: stock.isHidden ? 0 : amount, used: 0, isHidden: stock.isHidden))
-        }
-        // 为每个颜色创建新的库存记录
-        for color in beadColors {
-            let newStock = BrandStock(brandId: brandId, mardCode: color.mardCode, stock: amount, used: 0)
-            brandStocks.append(newStock)
         }
         saveData()
 
