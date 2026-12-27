@@ -981,12 +981,12 @@
         }
       }
     },
-    "圈选零件" : {
+    "圈选零件并分组" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Lasso Parts"
+            "value" : "Select & Group Parts"
           }
         }
       }

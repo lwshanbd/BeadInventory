@@ -636,7 +636,7 @@ struct PartsListStepView: View {
                         lasso = []
                         if lassoing { addingPart = false }
                     } label: {
-                        Label(lassoing ? "结束圈选" : "圈选零件",
+                        Label(lassoing ? "结束圈选" : "圈选零件并分组",
                               systemImage: lassoing ? "xmark" : "lasso")
                             .font(.footnote.weight(.medium))
                             .frame(maxWidth: .infinity)
