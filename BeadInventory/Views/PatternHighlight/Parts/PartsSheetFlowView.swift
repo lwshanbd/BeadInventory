@@ -75,6 +75,8 @@ struct PartsSheetFlowView: View {
     @State private var sheetBlocks: [Int: [PartsGridBlock]] = [:]
     /// 现有的零件是照哪些分区切出来的
     @State private var appliedBlocks: [Int: [PartsGridBlock]] = [:]
+    /// 每个区逐格看过的结果，按区的 id。不存盘，缺了就在零件清单里重看一遍
+    @State private var surveys: [UUID: PartsSheetCells] = [:]
     /// 每张图纸上切出来过、已经进过清单的零件。再切时靠它分清：清单里没有的那些，
     /// 是用户删掉或合并掉的，还是这次新切的（见 `applying`）。
     @State private var listedIds: [Int: Set<UUID>] = [:]
@@ -247,6 +249,14 @@ struct PartsSheetFlowView: View {
                 set: { dirty = true; binding.wrappedValue = $0 })
     }
 
+    /// 给零件清单用。已经排好板的，摆放跟着零件的外框挪
+    private var listParts: Binding<[BeadPart]> {
+        tracked(Binding(get: { parts }, set: { next in
+            if !boards.isEmpty { PartsBoardRepair.follow(boards: &boards, from: parts, to: next) }
+            parts = next
+        }))
+    }
+
     var body: some View {
         NavigationStack(path: $path) {
             Group {
@@ -351,13 +361,17 @@ struct PartsSheetFlowView: View {
                             PartsListStepView(
                                 pages: pages,
                                 rois: rois,
-                                parts: tracked($parts),
+                                parts: listParts,
                                 onContinue: { continueFromList() },
                                 onPersist: { persist() },
                                 projectId: project.id,
                                 onSourceLoaded: { Task { await reloadFromSource() } },
                                 gridsReady: alignsSheet,
-                                onEditCopies: alignsSheet ? { editCopies(of: $0, $1) } : nil
+                                onEditCopies: alignsSheet ? { editCopies(of: $0, $1) } : nil,
+                                zones: alignsSheet ? appliedBlocks : [:],
+                                surveys: $surveys,
+                                legendTotal: legend.reduce(0) { $0 + $1.quantity },
+                                judge: judgeColors
                             )
                         case .cellSize:
                             // 单拎出去，不是为了好看：这几个参数一多，整个
@@ -481,7 +495,7 @@ struct PartsSheetFlowView: View {
             case .confirmRecut:
                 return Alert(
                     title: Text("更新零件？"),
-                    message: Text("区域或网格已更改。继续后，受影响零件的名称、分组、颜色及排布结果将被清除，其余零件保持不变。"),
+                    message: Text("区域或网格已更改。继续后，受影响零件的名称、分组、颜色、手动修改过的格子及排布结果将被清除，其余零件保持不变。"),
                     primaryButton: .cancel(Text("取消")),
                     secondaryButton: .destructive(Text("继续")) { commitCut() }
                 )
@@ -1118,6 +1132,7 @@ struct PartsSheetFlowView: View {
                     keptParts: parts.filter { $0.pageIndex == page },
                     keptBlocks: appliedBlocks[page] ?? [],
                     blocks: Binding(get: { sheetBlocks[page] ?? [] }, set: { sheetBlocks[page] = $0; dirty = true }),
+                    surveys: $surveys,
                     hasNextPage: nextReadablePage(after: page) != nil,
                     onContinue: { finishZones(page: page, cut: $0) }
                 )
@@ -1149,7 +1164,7 @@ struct PartsSheetFlowView: View {
             prompt = .confirmReplaceOtherMode
         } else if parts.contains(where: {
             $0.pageIndex == page && !kept.contains($0.id)
-                && ($0.hasCells || $0.customName != nil || $0.group != .regular || $0.copyCount > 1)
+                && ($0.hasCells || $0.customName != nil || $0.group != .regular || $0.copyCount > 1 || $0.handShaped == true)
         }) {
             prompt = .confirmRecut
         } else {
@@ -1160,25 +1175,10 @@ struct PartsSheetFlowView: View {
     /// 切完之后这一张上该有哪些零件。
     ///
     /// **`cut` 里没动过的零件不能直接用。** 分区那一屏压在清单底下没销毁，手里还是进清单之前的那份，
-    /// 用户后来在清单里标的分组、改的名、判的颜色都不在里面。所以 id 还在的用清单里现在那份，
-    /// 用户在清单里删掉、合并掉的也不让它回来。
+    /// 用户后来在清单里标的分组、改的名、判的颜色都不在里面。规则见 `PartsSheetGrid.recut`。
     private func applying(_ cut: [BeadPart], page: Int) -> [BeadPart] {
-        let current = parts.filter { $0.pageIndex == page }
-        let byId = Dictionary(current.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let listed = listedIds[page] ?? []
-        // 清单被删空了还回来切，就是想重新要这些零件，不拦
-        let fresh = cut.compactMap { byId[$0.id] ?? (listed.contains($0.id) && !current.isEmpty ? nil : $0) }
-
-        let applied = appliedBlocks[page] ?? [], blocks = sheetBlocks[page] ?? []
-        let cutIds = Set(cut.map(\.id))
-        let manual = current.filter { part in
-            guard !cutIds.contains(part.id) else { return false }
-            // 没动过的区里，用户在清单里补的、拆出来的
-            if !listed.contains(part.id), applied.contains(where: { blocks.contains($0) && $0.contains(part) }) { return true }
-            // 区外面用户自己补的框不归这一屏管，留着
-            return !applied.contains { $0.contains(part) } && !blocks.contains { $0.contains(part) }
-        }
-        return fresh + manual
+        PartsSheetGrid.recut(cut, over: parts.filter { $0.pageIndex == page }, listed: listedIds[page] ?? [],
+                             from: appliedBlocks[page] ?? [], to: sheetBlocks[page] ?? [])
     }
 
     /// 把切好的零件换进清单。没动过的区里那些零件还是原来那一份，颜色和摆放都留着。
@@ -1218,7 +1218,8 @@ struct PartsSheetFlowView: View {
         }
     }
 
-    /// 清单里补的、合并的、拆开的、改过框的零件：落在某个区里的，按那个区的网格定好格子。
+    /// 清单里按框改出来的零件（没有格子可用的才改框）：落在某个区里的，按那个区的网格定好格子。
+    /// 按格子改的早就定好了，不到这里。
     private func fillEditedParts() async {
         let targets = parts.filter { !$0.isGridConfirmed && !$0.hasCells }
         guard !targets.isEmpty else { return }
@@ -1425,6 +1426,12 @@ struct PartsSheetFlowView: View {
             description: Text("这张图纸的原图已删除或无法打开。其他图纸不受影响。")
         )
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    /// 清单里给判过色的零件添了格子：按上次定下来的那套颜色给它重判一遍，
+    /// 调用方只拿新添那几格的，核对过的留着。没判过色，或者取不到图时返回 nil。
+    private func judgeColors(_ part: BeadPart) -> BeadPart? {
+        pages.work(for: part).flatMap { PartsCellClassifier.reclassify(work: $0, part: part, palette: palette) }
     }
 
     // MARK: - 每张图纸各自的那一份

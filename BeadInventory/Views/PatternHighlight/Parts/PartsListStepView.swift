@@ -20,6 +20,10 @@
 //  于是「图上明明有一块但没框住」时用户什么都做不了 —— 只能退出去重来，
 //  而重来大概率还是漏同一块。所以「拖一下补一个」是这屏的地基，不是锦上添花。
 //
+//  分区对齐模式（`gridsReady`）改的是格子，不是框：格子在上一步按区对好了，合并、拆分、补一个、编辑格子
+//  都只是换一批格子，不用再对一次，见 `PartsCellEdit`。零件按自己的轮廓画，见 `PartShape`。
+//  在所有区外面、还没对过格子的零件，没有格子可用，还是照多零件模式那样改框。
+//
 
 import SwiftUI
 
@@ -42,11 +46,21 @@ struct PartsListStepView: View {
     /// 镜像复制和取消复制，交给容器做（板上的摆放要一起改）。只有分区对齐模式给：那边不经过「量格子」，
     /// 得在清单里点。nil = 不显示这个按钮。
     var onEditCopies: ((Set<UUID>, PartCopyEdit) -> Void)?
+    /// 分区对齐模式里每张图纸分好的区。零件按区里的格子改
+    var zones: [Int: [PartsGridBlock]] = [:]
+    /// 每个区逐格看过的结果。圈选、补零件时靠它知道哪些格子像有豆子却没算进零件
+    var surveys: Binding<[UUID: PartsSheetCells]> = .constant([:])
+    /// 图纸色号表上一共多少颗，跟认出来的颗数摆在一起对照。0 = 没有色号表
+    var legendTotal = 0
+    /// 判过色的零件添了新格子，给它们判颜色。判不了返回 nil
+    var judge: (BeadPart) -> BeadPart? = { _ in nil }
 
     @State private var selection: Set<UUID> = []
     /// 上面那块图现在摆的是第几张图纸。一次只摆一张，不拼成长条。
     @State private var page = 0
     @State private var thumbnails: [UUID: UIImage] = [:]
+    /// 裁每张缩略图时零件的样子。跟现在不一样才重裁
+    @State private var thumbnailKeys: [UUID: ThumbnailKey] = [:]
     @State private var roiImage: UIImage?
     @State private var roiImageRegion: CGRect = .zero
     @State private var renamingPart: BeadPart?
@@ -77,27 +91,84 @@ struct PartsListStepView: View {
     @State private var pinchContentAnchor: CGPoint?
     @State private var pinchScreenPoint: CGPoint = .zero
 
-    /// 是不是正处于「补一个零件」的状态。
+    /// 单指在图上拖是干什么的。
     ///
-    /// **默认是关的，单指拖 = 移动图片。** 早先没有这个状态，单指拖一律新建框 ——
+    /// **默认是移动图片。** 早先没有这个状态，单指拖一律新建框 ——
     /// 放大之后想挪一下看别处，手指一落就啪地多出一个零件框，而且根本挪不了。
     /// 新建框是低频动作，不该占着默认手势。
-    @State private var addingPart = false
-    /// 正处于「圈选」状态：单指在图上画一圈，圈里的零件都选中。
-    @State private var lassoing = false
+    private enum Tool {
+        case pan
+        /// 补一个零件：拖一个框
+        case add
+        /// 圈选：画一圈，圈里的零件都选中。只有分区对齐模式有
+        case lasso
+        /// 拆分：沿分界处划一条线。只有分区对齐模式有
+        case cut
+        /// 编辑格子：划过的格子补进零件，或者从零件里去掉。只有分区对齐模式有
+        case paint
+    }
+    @State private var tool = Tool.pan
+    private var addingPart: Bool { tool == .add }
+    private var lassoing: Bool { tool == .lasso }
+    /// 正盯着一个零件改它的格子
+    private var editingCells: Bool { tool == .cut || tool == .paint }
     /// 手指画出来的那一圈（屏幕坐标）。松手即清空。
     @State private var lasso: [CGPoint] = []
     /// 这一圈是从哪一点开始的，用来认出「换了一次拖动」：系统打断手势时不会回调 onEnded。
     @State private var lassoStart: CGPoint?
     /// 这一圈画到一半变成了双指缩放，作废。
     @State private var lassoCancelled = false
-    /// 选中的这批已经分过组或复制过。再圈、再点别的零件就是另起一批；没处理过的是往里加。
+    /// 选中的这批已经分过组、复制过，或者刚合并、刚补出来。再圈、再点别的零件就是另起一批；没处理过的是往里加。
     @State private var selectionHandled = false
     /// 刚点「镜像复制」多出一份的零件。紧接着点「取消复制」只撤这几个，选中里原来就有两份的不动。
     @State private var justCopied: Set<UUID> = []
     /// 进清单时说明圈选能做什么。用户点了「不再提示」就不再弹。
     @AppStorage("partsLassoIntroHidden") private var hidesLassoIntro = false
     @State private var showingLassoIntro = false
+    // 以下几个只有分区对齐模式用
+    @State private var shapes = PartShapeCache()
+    /// 现在这张图纸的几个区都逐格看过了
+    @State private var surveyed = false
+    /// 圈住的格子
+    @State private var circled: Circled?
+    /// 现在点「合并」会合成什么样
+    @State private var plan: Plan?
+    /// 改之前的清单，一步一份，撤销用
+    @State private var history: [[BeadPart]] = []
+    /// 手指正在划的线（屏幕坐标）
+    @State private var stroke: [CGPoint] = []
+    /// 这一笔划过的格子，松手才改零件
+    @State private var painted: Set<SheetCell> = []
+    /// 这一笔是去掉格子。按落笔的那一格定：落在零件上就是去掉，落在外面就是补上
+    @State private var erasing = false
+    /// 刚才那条线没把零件分开
+    @State private var cutMissed = false
+    /// 可能认错的地方，查看过的不再列
+    @State private var spots: [Spot] = []
+    @State private var checkedSpots: [CGRect] = []
+    @State private var canvasSize: CGSize = .zero
+    /// 正对着看的那一块。底部按钮收放时画布会变高变矮，变完再对准一次；用户自己挪动过图就不管了
+    @State private var focusRect: CGRect?
+
+    private struct Circled: Equatable {
+        let zone: PartsGridBlock
+        var cells: Set<SheetCell>
+    }
+
+    private struct Plan {
+        let zone: PartsGridBlock
+        let merged: PartsCellEdit.Combined
+        /// 选中的零件之外还要添进来的格子，在图上标出来
+        let added: Path
+    }
+
+    private struct Spot {
+        let rect: CGRect
+        /// nil = 漏认的格子，圈在 `circled` 里
+        var partId: UUID?
+        var circled: Circled?
+    }
+
     /// 这次进清单已经弹过。从后面几步退回来不再弹一遍。
     @State private var lassoIntroShown = false
     @State private var showingFinishedConfirm = false
@@ -128,7 +199,8 @@ struct PartsListStepView: View {
                             .frame(maxWidth: .infinity)
                         Divider()
                         VStack(spacing: 0) {
-                            partGrid(overlapping: overlapping)
+                            // 正盯着一个零件改格子时不能换选别的
+                            partGrid(overlapping: overlapping).allowsHitTesting(!editingCells)
                             footer
                         }
                         .frame(maxWidth: .infinity)
@@ -137,11 +209,12 @@ struct PartsListStepView: View {
                     VStack(spacing: 0) {
                         // 图纸是竖长的，240pt 高只剩不到 180pt 宽，五十几个框挤成一团看不清谁是谁，
                         // 所以高屏上给到 340pt；屏不够高时（Duo 竖着拿）跟缩略图平分剩下的空间。
-                        // 圈选时收起缩略图，地方全给图纸：零件太小圈不准。
+                        // 分区对齐模式里要在图上画的时候收起缩略图，地方全给图纸：零件太小画不准。
+                        let drawing = gridsReady && tool != .pan
                         preview(overlapping: overlapping)
-                            .frame(maxHeight: lassoing ? .infinity : 340)
+                            .frame(maxHeight: drawing ? .infinity : 340)
                         Divider()
-                        if !lassoing { partGrid(overlapping: overlapping) }
+                        if !drawing { partGrid(overlapping: overlapping) }
                         footer
                     }
                 }
@@ -159,7 +232,7 @@ struct PartsListStepView: View {
             Button("不再提示") { hidesLassoIntro = true }
             Button("知道了", role: .cancel) {}
         } message: {
-            Text("圈选一批零件后，可进行以下操作：\n\n分组：例如分为头、身体、插件等。排板时零件只在组内打乱，不同组的零件不会混在一起。\n\n镜像复制：为选中的零件各添加一份镜像。")
+            Text("圈选一批零件后，可进行以下操作：\n\n分组：例如分为头、身体、插件等。排板时零件只在组内打乱，不同组的零件不会混在一起。\n\n镜像复制：为选中的零件各添加一份镜像。\n\n合并：将圈选的部分合为一个零件，无需重新对齐网格。")
         }
         .alert("重命名零件", isPresented: Binding(
             get: { renamingPart != nil },
@@ -181,7 +254,10 @@ struct PartsListStepView: View {
             set: { if !$0 { pendingBounds = nil } }
         )) {
             Button("调整", role: .destructive) {
-                if let change = pendingBounds { applyBounds(change.bounds, to: change.partId) }
+                if let change = pendingBounds {
+                    remember()
+                    applyBounds(change.bounds, to: change.partId)
+                }
                 pendingBounds = nil
             }
             Button("取消", role: .cancel) { pendingBounds = nil }
@@ -192,14 +268,24 @@ struct PartsListStepView: View {
         .onChange(of: selection) { _, _ in
             boxPreview = nil
             justCopied = []
+            updatePlan()
+        }
+        .onChange(of: circled) { _, _ in updatePlan() }
+        .onChange(of: parts) { _, _ in
+            updatePlan()
+            updateSpots()
         }
         // 换了一张图就从整张看起。正在补的零件也收掉：那个框是要画在上一张上的。
         .onChange(of: page) { _, _ in
             zoom = 1; lastZoom = 1
             pan = .zero; lastPan = .zero
-            addingPart = false
+            tool = .pan
             draftRect = nil
             lasso = []
+            circled = nil
+            focusRect = nil
+            // 「待检查」说的是上一张上的地方，这一张看完再列
+            spots = []
         }
         .task { sourceBytes = PatternSourceStore.byteSize(for: projectId) }
         .alert("确认已完成拼装？", isPresented: $showingFinishedConfirm) {
@@ -216,29 +302,82 @@ struct PartsListStepView: View {
                 Text("会删掉这张图纸的原图副本，腾出 \(byteText(sourceBytes))。\n零件、格子、色号这些都会留着，高亮照常能用；只是「核对颜色」里的小图会变糊一点。")
             }
         }
-        .task(id: partsSignature) {
-            let snapshot = parts
+        .task(id: ThumbnailTrigger(page: page, imageSize: work?.image.size, parts: parts.map(thumbnailKey))) {
             let allPages = pages
             let source = work
             let region = roi
+            let cutsOut = gridsReady
+            // 没变的零件用原来那张：分区对齐模式要一个个抠图，改一格就把几百个全抠一遍会卡
+            let wanted = Dictionary(parts.map { ($0.id, thumbnailKey($0)) }, uniquingKeysWith: { first, _ in first })
+            let stale = parts.filter { thumbnailKeys[$0.id] != wanted[$0.id] }
             let built = await Task.detached(priority: .userInitiated) {
-                (thumbs: PartsThumbnailMaker.make(for: snapshot, from: allPages),
-                 crop: source.flatMap { PartsThumbnailMaker.cropExact($0, normalized: region) })
+                var thumbs = PartsThumbnailMaker.make(for: stale, from: allPages)
+                if cutsOut {
+                    for part in stale { PartsThumbnailMaker.cutOut(part, from: allPages).map { thumbs[part.id] = $0 } }
+                }
+                return (thumbs: thumbs, crop: source.flatMap { PartsThumbnailMaker.cropExact($0, normalized: region) })
             }.value
             // 裁的这一下用户可能已经翻到别的张了，别拿上一张的图盖掉这一张
             guard !Task.isCancelled else { return }
-            thumbnails = built.thumbs
+            thumbnails = thumbnails.filter { wanted[$0.key] == thumbnailKeys[$0.key] }
+                .merging(built.thumbs) { _, new in new }
+            thumbnailKeys = wanted
             roiImage = built.crop?.image
             roiImageRegion = built.crop?.rect ?? .zero
         }
+        .task(id: surveySignature) { await survey() }
     }
 
     /// 缩略图只在「零件集合真的变了」时重建 —— 选中态变化不该触发一次全量裁图。
     /// 工作图本身也算：用户中途补了张原图，图换成高清的了，小图得跟着重裁，
     /// 否则他选完原图看到的还是原来那些糊图，只会以为没生效。
-    private var partsSignature: String {
-        "\(page)|" + pages.images.map { "\($0?.image.size ?? .zero)" }.joined()
-            + parts.map { "\($0.id.uuidString)\($0.bounds)" }.joined()
+    private struct ThumbnailTrigger: Equatable {
+        let page: Int
+        let imageSize: CGSize?
+        let parts: [ThumbnailKey]
+    }
+
+    private struct ThumbnailKey: Equatable {
+        let id: UUID
+        let imageSize: CGSize?
+        let bounds: CGRect
+        /// 占哪几格，判过色的看颜色（核对颜色那屏擦格子只改颜色）。多零件模式只按框裁，这两样恒为空
+        let mask: [String]?
+        let cells: [[PartCellFill]]
+    }
+
+    private func thumbnailKey(_ part: BeadPart) -> ThumbnailKey {
+        ThumbnailKey(id: part.id, imageSize: pages.work(for: part)?.image.size, bounds: part.bounds,
+                     mask: gridsReady ? part.beadMask : nil, cells: gridsReady ? part.cells : [])
+    }
+
+    private var surveySignature: String {
+        "\(page)|\(work?.image.size ?? .zero)" + (zones[page] ?? []).map(\.id.uuidString).joined()
+    }
+
+    /// 上一步切零件时逐格看过的直接用。重新打开项目时没有，在这里补看一遍。
+    private func survey() async {
+        guard gridsReady else { return }
+        let missing = (zones[page] ?? []).filter { surveys.wrappedValue[$0.id]?.calibration != $0.calibration }
+        surveyed = missing.isEmpty
+        if let work, !missing.isEmpty {
+            let limit = roi
+            let found = await Task.detached(priority: .userInitiated) {
+                missing.compactMap { block in
+                    PartsSheetGrid.survey(work: work, block: block, within: limit).map { (block.id, $0) }
+                }
+            }.value
+            guard !Task.isCancelled else { return }
+            surveys.wrappedValue.merge(found) { _, new in new }
+            surveyed = true
+        }
+        updatePlan()
+        updateSpots()
+    }
+
+    /// 零件在图上的样子。多零件模式按框画，返回 nil
+    private func shape(of part: BeadPart) -> PartShape? {
+        gridsReady ? shapes.shape(of: part, zones: zones[part.pageIndex] ?? []) : nil
     }
 
     /// 现在摆着的这一张的零件区和工作图
@@ -294,20 +433,13 @@ struct PartsListStepView: View {
 
     private func preview(overlapping: Set<UUID>) -> some View {
         GeometryReader { geo in
-            let imageRegion = roiImageRegion.width > 0 && roiImageRegion.height > 0
-                ? roiImageRegion : roi
-            let display = PartsRegionStepView.aspectFitRect(
-                imageSize: roiImage?.size ?? CGSize(width: 1, height: 1),
-                in: geo.size
-            )
-            let transform = PartsCanvasTransform(region: imageRegion, display: display,
-                                                 size: geo.size, zoom: zoom, pan: pan)
+            let transform = canvasTransform(in: geo.size)
             ZStack(alignment: .topLeading) {
                 if let roiImage {
                     // 按放大后的**最终尺寸**摆图，不用 scaleEffect（同「量格子」那屏）。
                     // scaleEffect 是图层变换：图先按画布大小栅格化，再整层拉大 8 倍 ——
                     // 放大的是那张已经缩小过的栅格，用户特地留的原图一个像素都用不上。
-                    let box = transform.screenRect(imageRegion)
+                    let box = transform.screenRect(transform.region)
                     Image(uiImage: roiImage)
                         .resizable()
                         // 放大到超过原图分辨率时用最近邻，豆子边界是硬的；
@@ -318,7 +450,11 @@ struct PartsListStepView: View {
                 }
                 PartsBoxOverlay(parts: parts, page: page, selection: shownSelection(transform), transform: transform,
                                 override: shownOverride, overlapping: overlapping,
-                                groupColors: groupColors)
+                                groupColors: groupColors, shape: shape(of:))
+                if let plan, !editingCells {
+                    plan.added.applying(transform.affine).fill(Color.orange.opacity(0.45))
+                        .allowsHitTesting(false)
+                }
 
                 if lasso.count > 1 {
                     let outline = Path { $0.addLines(lasso); $0.closeSubpath() }
@@ -338,13 +474,18 @@ struct PartsListStepView: View {
                 }
 
                 gestureCatcher(in: geo.size, transform: transform)
+                if editingCells {
+                    cellEditOverlay(transform).allowsHitTesting(false)
+                    cellEditTouches(in: geo.size, transform: transform)
+                }
 
                 // 正好选中一个零件时，露出编辑把手：四条边中点各一个改大小，框内单指拖挪位置。
                 // 压在手势层之上，所以拖把手不会连带平移画布。
                 // 补零件、圈选时不出现：那会儿单指拖是在画，把手会抢走这个手势。
-                if !addingPart, !lassoing, selection.count == 1,
+                // 在区里的零件也不出现：它改的是格子，拖框会把对好的格子清掉。
+                if tool == .pan, selection.count == 1,
                    let selected = parts.first(where: { selection.contains($0.id) }),
-                   selected.pageIndex == page {
+                   selected.pageIndex == page, shape(of: selected)?.zone == nil {
                     PartEditHandles(
                         bounds: selected.bounds,
                         shownBounds: shownOverride?.bounds ?? selected.bounds,
@@ -372,21 +513,63 @@ struct PartsListStepView: View {
             // 一根落在框外时，分属两个兄弟视图，各挂各的就合不成一次捏合 ——
             // 实测是框被拖走、图没放大。挂在共同的父级上，两根手指落在哪儿都算。
             // ZStack 铺满画布，所以 `startLocation` 是画布坐标。
-            .simultaneousGesture(pinchGesture(in: geo.size))
+            // 编辑格子时不用它：那一层手势自己认双指（见 `cellEditTouches`），两套一起认会抖。
+            .simultaneousGesture(pinchGesture(in: geo.size), including: editingCells ? .subviews : .all)
+            .onAppear { canvasSize = geo.size }
+            .onChange(of: geo.size) { old, new in
+                canvasSize = new
+                guard gridsReady else { return }
+                if let focusRect { focus(on: focusRect, in: new) } else { keepView(from: old, to: new) }
+            }
         }
         .background(Theme.ColorToken.Surface.subtle)
-        // 处于补零件、圈选状态时给画布描一圈 —— 让「现在单指拖是在画」这件事看得见
+        // 单指拖是在画的时候（补零件、圈选、拆分、编辑格子）给画布描一圈，让这件事看得见
         .overlay(
             Rectangle()
-                .stroke(Theme.ColorToken.Morandi.honey, lineWidth: addingPart || lassoing ? 3 : 0)
+                .stroke(Theme.ColorToken.Morandi.honey, lineWidth: tool == .pan ? 0 : 3)
                 .allowsHitTesting(false)
         )
+        .overlay(alignment: .top) { canvasButtons }
         // 必须裁：图是按放大后的**最终尺寸** `.frame` + `.position` 摆的，本来就会超出画布的框 ——
         // 少了这一行，放大后的图会盖到导航栏和缩略图上。
         .clipped()
         // `.clipped()` 只裁画面、不裁点按：伸出去的那一截看不见，却照样接点按，
         // 把上面的翻页条盖死。点按也只认画布这一块。
         .contentShape(Rectangle())
+    }
+
+    private func canvasTransform(in size: CGSize) -> PartsCanvasTransform {
+        PartsCanvasTransform(
+            region: roiImageRegion.width > 0 && roiImageRegion.height > 0 ? roiImageRegion : roi,
+            display: PartsRegionStepView.aspectFitRect(imageSize: roiImage?.size ?? CGSize(width: 1, height: 1), in: size),
+            size: size, zoom: zoom, pan: pan
+        )
+    }
+
+    /// 浮在图上的按钮。放在底部的话，选中、没选中时底部高矮不一样，按钮会跳来跳去。
+    private var canvasButtons: some View {
+        HStack {
+            if !spots.isEmpty, !editingCells {
+                canvasButton("\(spots.count) 处待检查", systemImage: "exclamationmark.magnifyingglass", action: showNextSpot)
+            }
+            Spacer()
+            if !history.isEmpty {
+                canvasButton("撤销", systemImage: "arrow.uturn.backward", action: undo)
+            }
+        }
+        .padding(Theme.Spacing.sm)
+    }
+
+    private func canvasButton(_ title: LocalizedStringKey, systemImage: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: systemImage)
+                .font(.footnote.weight(.medium))
+                .padding(.horizontal, Theme.Spacing.md)
+                .padding(.vertical, Theme.Spacing.sm)
+                .background(.regularMaterial, in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(Theme.ColorToken.Text.primary)
     }
 
     /// 手势层。触点永远是**真实屏幕点**，靠 `transform` 换成图纸上的归一化坐标。
@@ -416,6 +599,7 @@ struct PartsListStepView: View {
                             } else if addingPart {
                                 draftRect = CGRect(corner: value.startLocation, to: value.location)
                             } else {
+                                focusRect = nil
                                 pan = clampPan(CGSize(
                                     width: lastPan.width + value.translation.width,
                                     height: lastPan.height + value.translation.height
@@ -463,18 +647,42 @@ struct PartsListStepView: View {
         return (selectionHandled ? [] : selection).union(hits.map(\.id))
     }
 
-    /// 圈里的零件。按零件的中心在不在圈里算：零件挨得近，要求整个框都在圈里的话很难圈准。
+    /// 圈住了大半的零件。零件挨得近，要求整个都在圈里的话很难圈准。
+    /// 不知道占哪几格的零件，看框的中心在不在圈里。
     private func lassoHits(_ points: [CGPoint], transform: PartsCanvasTransform) -> [BeadPart] {
         guard points.count > 2 else { return [] }
         let outline = Path { $0.addLines(points); $0.closeSubpath() }
         // 放大后手指常会划出画布，外面那些看不见的零件不算
-        let canvas = CGRect(origin: .zero, size: transform.size)
+        let canvas = CGRect(origin: .zero, size: transform.size).intersection(outline.boundingRect)
+        let drawn = points.map(transform.normalized)
+        // 每个区的网格不一样，圈住了哪几格要分开算
+        var inside: [UUID: Set<SheetCell>] = [:]
         return parts.filter { part in
             guard part.pageIndex == page else { return false }
             let r = transform.screenRect(part.bounds)
-            let center = CGPoint(x: r.midX, y: r.midY)
-            return canvas.contains(center) && outline.contains(center)
+            guard canvas.intersects(r) else { return false }
+            guard let shape = shape(of: part), let zone = shape.zone, let grid = zone.calibration else {
+                let center = CGPoint(x: r.midX, y: r.midY)
+                return canvas.contains(center) && outline.contains(center)
+            }
+            let cells = inside[zone.id] ?? PartsCellEdit.cells(inside: drawn, on: grid)
+            inside[zone.id] = cells
+            return shape.cells.filter(cells.contains).count * 2 >= shape.cells.count
         }
+    }
+
+    /// 这一圈圈住了哪几格。漏认的零件不在清单里，只能靠格子圈
+    private func circle(_ points: [CGPoint], hits: [BeadPart], transform: PartsCanvasTransform) -> Circled? {
+        let box = Path { $0.addLines(points) }.boundingRect
+        let zone = zone(at: transform.normalized(CGPoint(x: box.midX, y: box.midY))) ?? hits.lazy.compactMap { shape(of: $0)?.zone }.first
+        guard let zone, let grid = zone.calibration else { return nil }
+        // 手指常会划到图外面，那里没有格子
+        let cells = PartsCellEdit.cells(inside: points.map(transform.normalized), on: grid).filter { roi.contains(grid.center(of: $0)) }
+        return cells.isEmpty ? nil : Circled(zone: zone, cells: cells)
+    }
+
+    private func zone(at point: CGPoint) -> PartsGridBlock? {
+        zones[page]?.first { $0.calibration?.isUsable == true && $0.rect.contains(point) }
     }
 
     /// 圈里的零件全选中。没怎么挪就松手的算点选。
@@ -491,11 +699,17 @@ struct PartsListStepView: View {
             return
         }
         let hits = lassoHits(drawn, transform: transform)
-        guard let first = hits.first else { return }
-        if selectionHandled { selection.removeAll() }
+        let circle = circle(drawn, hits: hits, transform: transform)
+        guard !hits.isEmpty || circle != nil else { return }
+        if selectionHandled { clearSelection() }
         selectionHandled = false
         selection.formUnion(hits.map(\.id))
-        lastTappedOnImage = first.id
+        if let circle {
+            // 大零件一圈圈不完，分几次圈的合在一起。离得远的是另一处，不合
+            let earlier = circled.flatMap { $0.zone.id == circle.zone.id && PartsCellEdit.isNear($0.cells, circle.cells) ? $0.cells : nil }
+            circled = Circled(zone: circle.zone, cells: circle.cells.union(earlier ?? []))
+        }
+        lastTappedOnImage = hits.first?.id
     }
 
     /// 两指捏合缩放。挂在画布那一层的 ZStack 上，理由见 `preview`。
@@ -503,25 +717,67 @@ struct PartsListStepView: View {
         MagnifyGesture()
             .onChanged { value in
                 if pinchContentAnchor == nil {
-                    pinchScreenPoint = value.startLocation
-                    pinchContentAnchor = unzoomed(value.startLocation, in: size)
+                    pinchBegan(at: value.startLocation, in: size)
                     lassoCancelled = true
                     lasso = []
                 }
-                guard let anchor = pinchContentAnchor else { return }
-                zoom = max(1, min(8, lastZoom * value.magnification))
-                // 把捏合开始时手指下的那一点钉回原处
-                let center = CGPoint(x: size.width / 2, y: size.height / 2)
-                pan = clampPan(CGSize(
-                    width: pinchScreenPoint.x - center.x - (anchor.x - center.x) * zoom,
-                    height: pinchScreenPoint.y - center.y - (anchor.y - center.y) * zoom
-                ), in: size)
+                pinchChanged(to: pinchScreenPoint, scale: value.magnification, in: size)
             }
-            .onEnded { _ in
-                lastZoom = zoom
-                lastPan = pan
-                pinchContentAnchor = nil
-            }
+            .onEnded { _ in pinchEnded() }
+    }
+
+    private func pinchBegan(at point: CGPoint, in size: CGSize) {
+        focusRect = nil
+        pinchScreenPoint = point
+        pinchContentAnchor = unzoomed(point, in: size)
+    }
+
+    private func pinchChanged(to point: CGPoint, scale: CGFloat, in size: CGSize) {
+        guard let anchor = pinchContentAnchor else { return }
+        zoom = max(1, min(maxZoom(in: size), lastZoom * scale))
+        // 把捏合开始时手指下的那一点钉回手指底下
+        let center = CGPoint(x: size.width / 2, y: size.height / 2)
+        pan = clampPan(CGSize(
+            width: point.x - center.x - (anchor.x - center.x) * zoom,
+            height: point.y - center.y - (anchor.y - center.y) * zoom
+        ), in: size)
+    }
+
+    private func pinchEnded() {
+        lastZoom = zoom
+        lastPan = pan
+        pinchContentAnchor = nil
+    }
+
+    /// 分区对齐模式要改到单格，大图纸放大 8 倍一格还不到 10 点，手指点不准，所以按格子大小定上限。
+    private func maxZoom(in size: CGSize) -> CGFloat {
+        guard let grid = zones[page]?.lazy.compactMap(\.calibration).first(where: \.isUsable) else { return 8 }
+        let t = canvasTransform(in: size)
+        let cell = grid.cellWidth / t.region.width * t.display.width
+        return cell > 0 ? max(8, 44 / cell) : 8
+    }
+
+    /// 放大到图上某一块，摆在画布中间
+    private func focus(on rect: CGRect, in size: CGSize) {
+        focusRect = rect
+        let t = canvasTransform(in: size)
+        let flat = PartsCanvasTransform(region: t.region, display: t.display, size: size, zoom: 1, pan: .zero).screenRect(rect)
+        guard flat.width > 0, flat.height > 0 else { return }
+        zoom = max(1, min(maxZoom(in: size), min(size.width / flat.width, size.height / flat.height) * 0.8))
+        pan = clampPan(CGSize(width: -(flat.midX - size.width / 2) * zoom, height: -(flat.midY - size.height / 2) * zoom), in: size)
+        pinchEnded()
+    }
+
+    /// 画布变高变矮时（收起、放出缩略图），画面中间还是原来那个地方，大小也不变
+    private func keepView(from old: CGSize, to new: CGSize) {
+        guard zoom > 1, old.width > 0, old.height > 0 else { return }
+        let before = canvasTransform(in: old), after = canvasTransform(in: new)
+        guard before.display.width > 0, after.display.width > 0 else { return }
+        let center = before.normalized(CGPoint(x: old.width / 2, y: old.height / 2))
+        let flat = PartsCanvasTransform(region: after.region, display: after.display, size: new, zoom: 1, pan: .zero).screen(center)
+        zoom = max(1, min(maxZoom(in: new), zoom * before.display.width / after.display.width))
+        pan = clampPan(CGSize(width: (new.width / 2 - flat.x) * zoom, height: (new.height / 2 - flat.y) * zoom), in: new)
+        pinchEnded()
     }
 
     /// 屏幕点 → 缩放前的画布点。只给捏合用：捏合要把手指底下那一点钉在原地，
@@ -545,7 +801,9 @@ struct PartsListStepView: View {
     private func toggleHit(atNormalized n: CGPoint) {
         // 命中多个（框互相重叠）时取面积最小的那个 —— 用户点的多半是压在上面的小零件。
         let hits = parts.filter { $0.pageIndex == page && $0.bounds.contains(n) }
-        guard let hit = hits.min(by: { $0.bounds.width * $0.bounds.height < $1.bounds.width * $1.bounds.height })
+        // 知道占哪几格的，点在谁的格子上就是谁
+        let exact = hits.first { part in shape(of: part)?.runs.contains { $0.contains(n) } ?? false }
+        guard let hit = exact ?? hits.min(by: { $0.bounds.width * $0.bounds.height < $1.bounds.width * $1.bounds.height })
         else { return }
         toggle(hit.id)
         lastTappedOnImage = selection.contains(hit.id) ? hit.id : nil
@@ -629,89 +887,115 @@ struct PartsListStepView: View {
 
     private var footer: some View {
         VStack(spacing: Theme.Spacing.md) {
-            if addingPart {
-                Text("在遗漏的区域拖拽绘制一个框；完成后会自动退出，以便移动图片继续添加")
-                    .font(.footnote)
-                    .foregroundStyle(Theme.ColorToken.Morandi.honey)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
-            } else if selection.isEmpty, !lassoing {
-                Text("找到 \(parts.count) 个零件。点一下选中它，然后可以删除、合并、拆开或改名。\n两指捏合放大，单指拖动移动图片。")
-                    .font(.footnote)
-                    .foregroundStyle(Theme.ColorToken.Text.secondary)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
+            if editingCells {
+                cellEditBar
             } else {
-                // 圈选时一个都没选也占着位置，只是藏起来：底部一变高，图就会缩小、挪位，下一圈会画偏
-                selectionControls
-                    .opacity(selection.isEmpty ? 0 : 1)
-                    .allowsHitTesting(!selection.isEmpty)
-                    .accessibilityHidden(selection.isEmpty)
-                    .overlay {
-                        if selection.isEmpty {
-                            Text("在图上圈出要选择的零件")
-                                .font(.headline)
-                                .foregroundStyle(Theme.ColorToken.Text.primary)
-                        }
-                    }
+                listFooter
             }
+        }
+        .padding()
+        .background(.regularMaterial)
+    }
 
-            // **这个按钮任何时候都在。** 以前它藏在「没选中任何零件」那一支里：
-            // 补完一个零件之后它是选中状态，按钮就消失了，用户必须先点「取消选择」
-            // 才能再补下一个 —— 而他压根不知道自己进了选中态，只看到按钮没了。
-            HStack(spacing: Theme.Spacing.sm) {
-                if gridsReady {
-                    Button {
-                        lassoing.toggle()
-                        lasso = []
-                        if lassoing { addingPart = false }
-                    } label: {
-                        Label(lassoing ? "结束圈选" : "圈选零件并分组",
-                              systemImage: lassoing ? "xmark" : "lasso")
-                            .font(.footnote.weight(.medium))
-                            .frame(maxWidth: .infinity)
+    @ViewBuilder
+    private var listFooter: some View {
+        if addingPart {
+            Text(gridsReady ? "拖拽绘制一个框，框内的格子将成为一个零件"
+                 : "在遗漏的区域拖拽绘制一个框；完成后会自动退出，以便移动图片继续添加")
+                .font(.footnote)
+                .foregroundStyle(Theme.ColorToken.Morandi.honey)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+        } else if selection.isEmpty, circled == nil, !lassoing {
+            Text(gridsReady ? summary
+                 : "找到 \(parts.count) 个零件。点一下选中它，然后可以删除、合并、拆开或改名。\n两指捏合放大，单指拖动移动图片。")
+                .font(.footnote)
+                .foregroundStyle(Theme.ColorToken.Text.secondary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+        } else {
+            // 圈选时一个都没选也占着位置，只是藏起来：底部一变高，图就会缩小、挪位，下一圈会画偏
+            let nothing = selection.isEmpty && circled == nil
+            selectionControls
+                .opacity(nothing ? 0 : 1)
+                .allowsHitTesting(!nothing)
+                .accessibilityHidden(nothing)
+                .overlay {
+                    if nothing {
+                        Text("在图上圈出要选择的零件")
+                            .font(.headline)
+                            .foregroundStyle(Theme.ColorToken.Text.primary)
                     }
-                    .buttonStyle(.bordered)
-                    .tint(lassoing ? Theme.ColorToken.Morandi.honey : nil)
                 }
+        }
+
+        // **选没选中零件，这个按钮都在。** 拆分、编辑格子时整个底栏换掉，除外。以前它藏在「没选中任何零件」那一支里：
+        // 补完一个零件之后它是选中状态，按钮就消失了，用户必须先点「取消选择」
+        // 才能再补下一个 —— 而他压根不知道自己进了选中态，只看到按钮没了。
+        HStack(spacing: Theme.Spacing.sm) {
+            if gridsReady {
                 Button {
-                    addingPart.toggle()
-                    if addingPart {
-                        selection.removeAll()
-                        lassoing = false
-                    }
+                    tool = lassoing ? .pan : .lasso
+                    lasso = []
                 } label: {
-                    Label(addingPart ? "暂不添加" : (gridsReady ? "补一个零件" : "有零件没框住？补一个"),
-                          systemImage: addingPart ? "xmark" : "plus.viewfinder")
+                    Label(lassoing ? "结束圈选" : "圈选零件并分组",
+                          systemImage: lassoing ? "xmark" : "lasso")
                         .font(.footnote.weight(.medium))
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.bordered)
-                .tint(addingPart ? Theme.ColorToken.Morandi.honey : nil)
+                .tint(lassoing ? Theme.ColorToken.Morandi.honey : nil)
+                // 图纸不在这台设备上时没什么可等的，照样能圈一批来分组
+                .disabled(!surveyed && work != nil)
             }
-            .lineLimit(1)
-
-            if sourceBytes > 0, !lassoing {
-                HStack {
-                    Text("这张图纸留了一份原图，占 \(byteText(sourceBytes))")
-                        .font(.caption2)
-                        .foregroundStyle(Theme.ColorToken.Text.tertiary)
-                    Spacer()
-                    Button("拼好了") { showingFinishedConfirm = true }
-                        .font(.caption2)
+            Button {
+                if addingPart {
+                    tool = .pan
+                } else {
+                    tool = .add
+                    clearSelection()
                 }
-            }
-
-            Button(action: onContinue) {
-                Label(gridsReady ? "下一步：底色和任意色" : "下一步：量格子",
-                      systemImage: gridsReady ? "eyedropper" : "grid")
+            } label: {
+                Label(addingPart ? "暂不添加" : (gridsReady ? "补一个零件" : "有零件没框住？补一个"),
+                      systemImage: addingPart ? "xmark" : "plus.viewfinder")
+                    .font(.footnote.weight(.medium))
                     .frame(maxWidth: .infinity)
             }
-            .buttonStyle(.borderedProminent)
-            .disabled(parts.isEmpty)
+            .buttonStyle(.bordered)
+            .tint(addingPart ? Theme.ColorToken.Morandi.honey : nil)
+            .disabled(gridsReady && !surveyed)
         }
-        .padding()
-        .background(.regularMaterial)
+        .lineLimit(1)
+
+        if sourceBytes > 0, !lassoing {
+            HStack {
+                Text("这张图纸留了一份原图，占 \(byteText(sourceBytes))")
+                    .font(.caption2)
+                    .foregroundStyle(Theme.ColorToken.Text.tertiary)
+                Spacer()
+                Button("拼好了") { showingFinishedConfirm = true }
+                    .font(.caption2)
+            }
+        }
+
+        Button {
+            // 后面几步会给零件判颜色，回来再撤销就把颜色一起撤没了
+            history = []
+            onContinue()
+        } label: {
+            Label(gridsReady ? "下一步：底色和任意色" : "下一步：量格子",
+                  systemImage: gridsReady ? "eyedropper" : "grid")
+                .frame(maxWidth: .infinity)
+        }
+        .buttonStyle(.borderedProminent)
+        .disabled(parts.isEmpty)
+    }
+
+    /// 认出来多少，跟图纸自己写的数摆在一起：差得多就是有漏认、多认的
+    private var summary: LocalizedStringKey {
+        let beads = parts.reduce(0) { $0 + (shape(of: $1)?.count ?? 0) }
+        guard legendTotal > 0 else { return "共 \(parts.count) 个零件，\(beads) 颗。\n点按零件进行修改，双指缩放，单指移动图片。" }
+        return "共 \(parts.count) 个零件，\(beads) 颗，图纸色号表合计 \(legendTotal) 颗。\n点按零件进行修改，双指缩放，单指移动图片。"
     }
 
     /// 选中零件之后能做的事
@@ -720,51 +1004,104 @@ struct PartsListStepView: View {
             // 四个操作 + 计数挤一行会换行成两层（实测在默认字号下就会），
             // 所以计数单独一行，按钮那行只放动词。
             HStack {
-                Text("已选 \(selection.count) 个")
+                Text(selection.isEmpty ? "已圈出 \(plan?.merged.cells.count ?? 0) 格" : "已选 \(selection.count) 个")
                     .font(.footnote)
                     .foregroundStyle(Theme.ColorToken.Text.secondary)
                 Spacer()
-                Button("取消选择") { selection.removeAll() }
+                if gridsReady {
+                    // 改形状的三个按钮占满了下面那一行，这两个挪上来
+                    Button("改名") { beginRename() }
+                        .font(.footnote)
+                        .disabled(selection.count != 1)
+                        .padding(.trailing, Theme.Spacing.md)
+                    Button("删除", role: .destructive) { deleteSelected() }
+                        .font(.footnote)
+                        .disabled(selection.isEmpty)
+                        .padding(.trailing, Theme.Spacing.md)
+                }
+                Button("取消选择") { clearSelection() }
                     .font(.footnote)
             }
 
-            HStack(spacing: Theme.Spacing.sm) {
-                Button(role: .destructive) { deleteSelected() } label: {
-                    Label("删除", systemImage: "trash").frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.bordered)
-
-                Button { mergeSelected() } label: {
-                    Label("合并", systemImage: "square.on.square").frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.bordered)
-                .disabled(selection.count < 2
-                          || Set(parts.filter { selection.contains($0.id) }.map(\.pageIndex)).count > 1)
-
-                Button { splitSelected() } label: {
-                    Label("拆分", systemImage: "square.split.2x1").frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.bordered)
-                .disabled(selection.count != 1 || splitting)
-
-                Button { beginRename() } label: {
-                    Label("改名", systemImage: "pencil").frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.bordered)
-                .disabled(selection.count != 1)
-            }
-            .font(.footnote)
-            .lineLimit(1)
+            if gridsReady { cellActions } else { boxActions }
 
             partMarks
         }
+    }
+
+    /// 分区对齐模式：改的是零件占哪几格
+    private var cellActions: some View {
+        let chosen = parts.filter { selection.contains($0.id) }
+        let single = chosen.count == 1 ? chosen.first : nil
+        let onGrid = single.map { $0.pageIndex == page && shape(of: $0)?.zone != nil } ?? false
+        return HStack(spacing: Theme.Spacing.sm) {
+            Button(action: combine) {
+                Label(selection.isEmpty ? "设为零件" : "合并", systemImage: "square.on.square").frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.bordered)
+            .disabled(plan == nil && !canMergeBoxes)
+
+            Button {
+                if onGrid { beginEditing(.cut) } else { splitSelected() }
+            } label: {
+                Label("拆分", systemImage: "square.split.2x1").frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.bordered)
+            .disabled(single?.pageIndex != page || splitting)
+
+            Button { beginEditing(.paint) } label: {
+                Label("编辑格子", systemImage: "square.grid.3x3").frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.bordered)
+            // 图纸不在这台设备上时看不见格子，添了也判不了颜色
+            .disabled(!onGrid || work == nil)
+        }
+        .font(.footnote)
+        .lineLimit(1)
+    }
+
+    /// 选中的几块里有不在区里的，没有共同的格子，只能照多零件模式那样按框合
+    private var canMergeBoxes: Bool {
+        let chosen = parts.filter { selection.contains($0.id) }
+        return chosen.count > 1 && Set(chosen.map(\.pageIndex)).count == 1 && chosen.contains { shape(of: $0)?.zone == nil }
+    }
+
+    /// 多零件模式：改的是框
+    private var boxActions: some View {
+        HStack(spacing: Theme.Spacing.sm) {
+            Button(role: .destructive) { deleteSelected() } label: {
+                Label("删除", systemImage: "trash").frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.bordered)
+
+            Button { mergeSelected() } label: {
+                Label("合并", systemImage: "square.on.square").frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.bordered)
+            .disabled(selection.count < 2
+                      || Set(parts.filter { selection.contains($0.id) }.map(\.pageIndex)).count > 1)
+
+            Button { splitSelected() } label: {
+                Label("拆分", systemImage: "square.split.2x1").frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.bordered)
+            .disabled(selection.count != 1 || splitting)
+
+            Button { beginRename() } label: {
+                Label("改名", systemImage: "pencil").frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.bordered)
+            .disabled(selection.count != 1)
+        }
+        .font(.footnote)
+        .lineLimit(1)
     }
 
     /// 插件、分组、镜像复制。分组放在这一屏是因为这里能多选：一组零件常常有十几个，
     /// 在「量格子」那屏得一个一个标。
     private var partMarks: some View {
         let chosen = parts.filter { selection.contains($0.id) }
-        let allConnectors = chosen.allSatisfy(\.isConnectorPart)
+        let allConnectors = !chosen.isEmpty && chosen.allSatisfy(\.isConnectorPart)
         // 还没复制过的那几个。混着选时只复制它们，全都复制过了按钮才换成「取消复制」
         let uncopied = Set(chosen.filter { $0.copyCount == 1 }.map(\.id))
         // 选中的几个全在同一个自定义分组里，才算「现在是这一组」
@@ -775,6 +1112,7 @@ struct PartsListStepView: View {
         }()
         return HStack(spacing: Theme.Spacing.sm) {
             Button {
+                remember()
                 var updated = parts
                 for index in updated.indices where selection.contains(updated[index].id) {
                     updated[index].setGroup(allConnectors ? .regular : .connector)
@@ -791,6 +1129,7 @@ struct PartsListStepView: View {
 
             PartGroupMenu(names: BoardPartsGroup.customNames(in: parts), current: groupName,
                           canClear: !BoardPartsGroup.customNames(in: chosen).isEmpty) { group in
+                remember()
                 var updated = parts
                 for index in updated.indices where selection.contains(updated[index].id) {
                     updated[index].setGroup(group)
@@ -808,6 +1147,8 @@ struct PartsListStepView: View {
 
             if let onEditCopies {
                 Button {
+                    // 复制会连板上的摆放一起改，这一屏的撤销改不回板子，所以清掉撤销记录。要撤用「取消复制」
+                    history = []
                     if uncopied.isEmpty {
                         onEditCopies(justCopied.isEmpty ? selection : justCopied, .remove)
                         justCopied = []
@@ -817,8 +1158,9 @@ struct PartsListStepView: View {
                     }
                     selectionHandled = true
                 } label: {
-                    Label(uncopied.isEmpty ? "取消复制" : "镜像复制",
-                          systemImage: uncopied.isEmpty ? "xmark" : "plus.square.on.square")
+                    let undoes = uncopied.isEmpty && !chosen.isEmpty
+                    Label(undoes ? "取消复制" : "镜像复制",
+                          systemImage: undoes ? "xmark" : "plus.square.on.square")
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.bordered)
@@ -826,6 +1168,9 @@ struct PartsListStepView: View {
         }
         .font(.footnote)
         .lineLimit(1)
+        .minimumScaleFactor(0.8)
+        // 只圈出了几格、还不是零件的时候
+        .disabled(chosen.isEmpty)
     }
 
     private func byteText(_ bytes: Int) -> String {
@@ -839,15 +1184,308 @@ struct PartsListStepView: View {
             selection.remove(id)
             return
         }
-        if gridsReady, selectionHandled { selection.removeAll() }
+        if gridsReady {
+            if selectionHandled { clearSelection() }
+            // 圈住的格子只跟挨得近的零件合。看过一处「待检查」没处理、又去点别处的零件时，那一处不能跟着并进来
+            if let circle = circled, let shape = parts.first(where: { $0.id == id }).flatMap(shape(of:)),
+               shape.zone?.id != circle.zone.id || !PartsCellEdit.isNear(Set(shape.cells), circle.cells) {
+                circled = nil
+            }
+        }
         selectionHandled = false
         selection.insert(id)
     }
 
-    private func deleteSelected() {
-        parts.removeAll { selection.contains($0.id) }
+    private func clearSelection() {
         selection.removeAll()
+        circled = nil
     }
+
+    private func deleteSelected() {
+        remember()
+        for part in parts where selection.contains(part.id) {
+            guard let shape = shape(of: part), let zone = shape.zone else { continue }
+            surveys.wrappedValue[zone.id]?.removed.formUnion(shape.cells)
+        }
+        parts.removeAll { selection.contains($0.id) }
+        clearSelection()
+    }
+
+    // MARK: - 按格子改（分区对齐模式）
+
+    /// 改之前记一份。圈歪了、划错了都很常见，得能一步步退回去
+    private func remember() {
+        guard gridsReady else { return }
+        history.append(parts)
+        if history.count > 30 { history.removeFirst() }
+    }
+
+    private func undo() {
+        guard let last = history.popLast() else { return }
+        // 撤的是别的图纸上的改动就翻过去，不然屏幕上什么都没变
+        let changed = (last + parts).first { !(last.contains($0) && parts.contains($0)) }
+        parts = last
+        if let changed, changed.pageIndex != page { page = changed.pageIndex }
+        circled = nil
+        selection.formIntersection(last.map(\.id))
+        if editingCells, editing == nil { tool = .pan }
+        cutMissed = false
+        onPersist()
+    }
+
+    /// 从 `source` 里分出来的，或者新补的零件。分组、要拼几份跟着原来的：一块插件分成两块，两块都还是插件
+    private func newPart(from source: BeadPart?) -> BeadPart {
+        var part = BeadPart(rowBand: 0, bounds: .zero, copies: source?.copies, page: page == 0 ? nil : page)
+        part.mirrorsCopy = source?.mirrorsCopy
+        part.originalMirrored = source?.originalMirrored
+        part.setGroup(source?.group ?? .regular)
+        return part
+    }
+
+    /// 这些格子是从哪个零件上分出来的。每个区各自编号，得按同一张网格数了再比
+    private func source(of merged: PartsCellEdit.Combined, on grid: PartsGridCalibration) -> BeadPart? {
+        parts.first {
+            $0.pageIndex == page && PartsCellEdit.cells(of: $0, on: grid, numberedOn: merged.grid)?.isDisjoint(with: merged.cells) == false
+        }
+    }
+
+    /// 几块合成一个零件时沿用哪一块的名字、分组、要拼几份：最大的那块。小的多半是认碎了掉下来的
+    private func largest(_ ids: Set<UUID>) -> BeadPart? {
+        parts.filter { ids.contains($0.id) }.max { (shape(of: $0)?.count ?? 0) < (shape(of: $1)?.count ?? 0) }
+    }
+
+    /// 让零件正好占住这几格
+    /// - Parameter place: 新零件压在哪张网格上
+    private func reshape(_ part: BeadPart, to cells: Set<SheetCell>, in zone: PartsGridBlock, place: PartsGridCalibration? = nil) {
+        guard let grid = zone.calibration else { return }
+        let isNew = !parts.contains { $0.id == part.id }
+        let next = PartsCellEdit.assign(cells, to: part, in: parts, on: grid, place: place, judge: judge)
+        parts = isNew ? Self.ordered(next, inserting: [part.id]) : next
+        surveys.wrappedValue[zone.id]?.removed.subtract(cells)
+    }
+
+    private func updatePlan() {
+        plan = nil
+        let chosen = parts.filter { selection.contains($0.id) }
+        guard circled != nil || chosen.count > 1,
+              let zone = circled?.zone ?? chosen.first.flatMap({ shape(of: $0)?.zone }), let grid = zone.calibration,
+              chosen.allSatisfy({ $0.pageIndex == page && shape(of: $0)?.zone?.id == zone.id }) else { return }
+        let merged = PartsCellEdit.combined(selection, circled: circled?.cells ?? [], in: parts.filter { $0.pageIndex == page },
+                                            on: grid, sheet: surveys.wrappedValue[zone.id])
+        // 就选了一个，圈里也没有漏认的格子，没什么可合的
+        guard !merged.cells.isEmpty, chosen.count > 1 || !merged.added.isEmpty else { return }
+        plan = Plan(zone: zone, merged: merged, added: Path { path in
+            for cell in merged.added { path.addRect(merged.grid.rect(from: cell, to: cell)) }
+        })
+    }
+
+    /// 选中的零件、圈住的格子合成一个零件
+    private func combine() {
+        remember()
+        guard let plan, let grid = plan.zone.calibration else {
+            mergeSelected()
+            return
+        }
+        let target = largest(selection) ?? newPart(from: source(of: plan.merged, on: grid))
+        reshape(target, to: plan.merged.cells, in: plan.zone, place: plan.merged.grid)
+        selection = [target.id]
+        circled = nil
+        // 这一块合好了，再圈就是下一块
+        selectionHandled = true
+        onPersist()
+    }
+
+    /// 正在拆分、编辑格子的那个零件
+    private var editing: BeadPart? {
+        selection.count == 1 ? parts.first { selection.contains($0.id) } : nil
+    }
+
+    private func beginEditing(_ kind: Tool) {
+        guard let part = editing else { return }
+        circled = nil
+        cutMissed = false
+        tool = kind
+        focus(on: part.bounds, in: canvasSize)
+    }
+
+    private func endEditing() {
+        tool = .pan
+        stroke = []
+        painted = []
+        focusRect = nil
+        // 刚才多半放大到了某几格，回来要看得到整个零件
+        if let part = editing { focus(on: part.bounds, in: canvasSize) }
+        onPersist()
+    }
+
+    private var cellEditBar: some View {
+        VStack(spacing: Theme.Spacing.md) {
+            Group {
+                if tool == .paint {
+                    Text("划过空白格将其加入零件，划过零件的格子将其移除。\n双指缩放和移动图片。")
+                        .foregroundStyle(Theme.ColorToken.Text.secondary)
+                } else if cutMissed {
+                    Text("未能将零件分开。请从零件的一侧划到另一侧。\n双指缩放和移动图片。")
+                        .foregroundStyle(Theme.ColorToken.Status.warning)
+                } else {
+                    Text("沿分界处划一条线，将零件分开。\n双指缩放和移动图片。")
+                        .foregroundStyle(Theme.ColorToken.Text.secondary)
+                }
+            }
+            .font(.footnote)
+            .multilineTextAlignment(.center)
+            .fixedSize(horizontal: false, vertical: true)
+
+            if tool == .paint {
+                Button(action: endEditing) { Text("完成").frame(maxWidth: .infinity) }
+                    .buttonStyle(.borderedProminent)
+            } else {
+                Button(action: endEditing) { Text("取消").frame(maxWidth: .infinity) }
+                    .buttonStyle(.bordered)
+            }
+        }
+    }
+
+    /// 正在改的零件那一圈的格线，和这一笔划过的地方
+    private func cellEditOverlay(_ transform: PartsCanvasTransform) -> some View {
+        Canvas { context, _ in
+            guard let part = editing, let grid = shape(of: part)?.grid else { return }
+            if tool == .paint {
+                // 零件外面的空白没有格线，看不出要补的是哪一格
+                let first = grid.cell(at: CGPoint(x: part.bounds.minX, y: part.bounds.minY))
+                let last = SheetCell(row: first.row + part.rows, col: first.col + part.cols)
+                let area = grid.rect(from: SheetCell(row: first.row - 6, col: first.col - 6),
+                                     to: SheetCell(row: last.row + 6, col: last.col + 6))
+                var lines = Path()
+                for x in stride(from: area.minX, through: area.maxX + grid.cellWidth / 2, by: grid.cellWidth) {
+                    lines.addLines([CGPoint(x: x, y: area.minY), CGPoint(x: x, y: area.maxY)])
+                }
+                for y in stride(from: area.minY, through: area.maxY + grid.cellHeight / 2, by: grid.cellHeight) {
+                    lines.addLines([CGPoint(x: area.minX, y: y), CGPoint(x: area.maxX, y: y)])
+                }
+                context.stroke(lines.applying(transform.affine), with: .color(.cyan.opacity(0.5)), lineWidth: 0.5)
+                let touched = Path { path in
+                    for cell in painted { path.addRect(grid.rect(from: cell, to: cell)) }
+                }
+                context.fill(touched.applying(transform.affine), with: .color(erasing ? .white.opacity(0.7) : .orange.opacity(0.7)))
+            } else if stroke.count > 1 {
+                context.stroke(Path { $0.addLines(stroke) }, with: .color(.red),
+                               style: StrokeStyle(lineWidth: 3, lineCap: .round, lineJoin: .round))
+            }
+        }
+    }
+
+    /// 单指划，双指缩放。不用外面那套 SwiftUI 手势：捏合时先落下的那根手指会先划出一笔，
+    /// 这一层会把它作废（见 `CanvasTouchLayer`）。
+    private func cellEditTouches(in size: CGSize, transform: PartsCanvasTransform) -> some View {
+        CanvasTouchLayer(
+            onOneFingerBegan: { strokeBegan(at: $0, transform: transform) },
+            onOneFingerChanged: { strokeMoved(by: $0, transform: transform) },
+            onOneFingerEnded: { strokeEnded(transform: transform) },
+            onOneFingerCancel: {
+                stroke = []
+                painted = []
+            },
+            onTwoFingerBegan: { pinchBegan(at: $0, in: size) },
+            onTwoFingerChanged: { pinchChanged(to: $0, scale: $1, in: size) },
+            onTwoFingerEnded: { pinchEnded() },
+            onTap: tool == .paint ? {
+                strokeBegan(at: $0, transform: transform)
+                strokeEnded(transform: transform)
+            } : nil
+        )
+    }
+
+    private func strokeBegan(at point: CGPoint, transform: PartsCanvasTransform) {
+        stroke = [point]
+        cutMissed = false
+        guard tool == .paint, let shape = editing.flatMap(shape(of:)), let grid = shape.grid else { return }
+        let cell = grid.cell(at: transform.normalized(point))
+        erasing = shape.cells.contains(cell)
+        painted = [cell]
+    }
+
+    private func strokeMoved(by offset: CGSize, transform: PartsCanvasTransform) {
+        guard let start = stroke.first, let last = stroke.last else { return }
+        let point = CGPoint(x: start.x + offset.width, y: start.y + offset.height)
+        stroke.append(point)
+        guard tool == .paint, let grid = editing.flatMap(shape(of:))?.grid else { return }
+        // 手指快的时候两次回调隔着好几格，中间的也要算
+        let steps = max(1, Int(hypot(point.x - last.x, point.y - last.y) / 4))
+        for i in 1...steps {
+            let t = CGFloat(i) / CGFloat(steps)
+            painted.insert(grid.cell(at: transform.normalized(CGPoint(x: last.x + (point.x - last.x) * t,
+                                                                      y: last.y + (point.y - last.y) * t))))
+        }
+    }
+
+    private func strokeEnded(transform: PartsCanvasTransform) {
+        let line = stroke.map(transform.normalized), touched = painted
+        stroke = []
+        painted = []
+        guard let part = editing, let shape = shape(of: part), let zone = shape.zone, let grid = shape.grid else { return }
+        let own = Set(shape.cells)
+        guard tool == .cut else {
+            // 图外面的不能算：判色时按外框在图上占的那一块切格子，外框伸出去，整个零件都会切歪
+            let cells = erasing ? own.subtracting(touched) : own.union(touched.filter { roi.contains(grid.center(of: $0)) })
+            guard cells != own else { return }
+            remember()
+            if erasing { surveys.wrappedValue[zone.id]?.removed.formUnion(own.intersection(touched)) }
+            reshape(part, to: cells, in: zone)
+            if cells.isEmpty {
+                endEditing()
+                clearSelection()
+            }
+            return
+        }
+        guard let pieces = PartsCellEdit.split(own, along: line, ownGrid: grid) else {
+            cutMissed = true
+            return
+        }
+        remember()
+        // 最大的那块还是原来的零件，名字和板上的摆放都留在它身上
+        for piece in pieces.dropFirst() { reshape(newPart(from: part), to: piece, in: zone, place: grid) }
+        endEditing()
+        clearSelection()
+    }
+
+    // MARK: - 可能认错的地方
+
+    private func updateSpots() {
+        guard gridsReady, surveyed else { return }
+        let onPage = parts.filter { $0.pageIndex == page }
+        var found: [Spot] = []
+        for zone in zones[page] ?? [] {
+            guard let sheet = surveys.wrappedValue[zone.id] else { continue }
+            for cells in PartsCellEdit.missedSpots(in: sheet, within: zone.rect, parts: onPage) {
+                let grid = sheet.grid(for: cells), rects = cells.map { grid.rect(from: $0, to: $0) }
+                found.append(Spot(rect: rects.dropFirst().reduce(rects[0]) { $0.union($1) }, circled: Circled(zone: zone, cells: cells)))
+            }
+        }
+        // 不超过四颗的零件很少见，多半是没连上的碎块，或者水印、插图的边
+        for part in onPage where part.handShaped != true && part.customName == nil && part.group == .regular {
+            if let count = shape(of: part)?.count, count <= 4 { found.append(Spot(rect: part.bounds, partId: part.id)) }
+        }
+        spots = found.filter { !checkedSpots.contains($0.rect) }
+    }
+
+    /// 放大到下一处，把它选中。要并进旁边的零件，再点一下那个零件就能合并
+    private func showNextSpot() {
+        guard let spot = spots.first else { return }
+        spots.removeFirst()
+        checkedSpots.append(spot.rect)
+        clearSelection()
+        selectionHandled = false
+        if let id = spot.partId {
+            selection = [id]
+            lastTappedOnImage = id
+        }
+        circled = spot.circled
+        let cell = zones[page]?.lazy.compactMap(\.calibration).first
+        focus(on: spot.rect.insetBy(dx: -(cell?.cellWidth ?? 0) * 12, dy: -(cell?.cellHeight ?? 0) * 12), in: canvasSize)
+    }
+
+    // MARK: - 按框改
 
     /// 合并 = 取所有选中框的外接矩形，其余属性沿用最靠前的那个。
     /// 用于算法把一个零件切成了两半（描边断了、或者中间镂空太大）的情况。
@@ -882,6 +1520,8 @@ struct PartsListStepView: View {
 
     /// 在图上拖一个框 = 补一个算法漏掉的零件。
     ///
+    /// 分区对齐模式里框落在哪个区，就按哪个区的格子定，不走下面说的这一套。
+    ///
     /// **用户拖个大概就行：框先按拖出来的样子进清单，再在框里跑一次连通域收到零件边上。**
     /// 手指划出来的框总比零件大一圈，留着它，「量格子」那步这个零件就多出一圈空格子，
     /// 排到拼豆板上也白占地方。收完不对，选中拖把手改就是了（见 `PartEditHandles`）——
@@ -897,7 +1537,26 @@ struct PartsListStepView: View {
         // 这里只挡退化矩形；「是不是误触」由调用方按屏幕位移判断。
         guard inImage.width > 0, inImage.height > 0 else { return }
 
+        // 落在哪个区里，就按那个区的格子定，不用再对，也不走下面那一套。框住大半的零件一起并进来：
+        // 认碎了的零件，用户会照着整个零件重新框一遍
+        if let zone = zone(at: CGPoint(x: inImage.midX, y: inImage.midY)), let grid = zone.calibration {
+            let onPage = parts.filter { $0.pageIndex == page }, inside = PartsCellEdit.cells(in: inImage, on: grid)
+            let covered = PartsCellEdit.covered(by: inside, in: onPage, on: grid)
+            let box = PartsCellEdit.framed(inside, covering: covered, in: onPage, on: grid)
+            let merged = PartsCellEdit.combined(covered, circled: box, in: onPage, on: grid, sheet: surveys.wrappedValue[zone.id])
+            let target = largest(covered) ?? newPart(from: source(of: merged, on: grid))
+            remember()
+            reshape(target, to: merged.cells, in: zone, place: merged.grid)
+            selection = [target.id]
+            selectionHandled = true
+            lastTappedOnImage = target.id
+            tool = .pan
+            onPersist()
+            return
+        }
+
         guard let work else { return }
+        remember()
         // `rowBand` 只是存档里的字段，清单顺序不读它（见 `ordered`），随便给一个
         let newPart = BeadPart(rowBand: 0, bounds: inImage, page: page == 0 ? nil : page)
         insertSorted(newPart)
@@ -913,7 +1572,7 @@ struct PartsListStepView: View {
         // 得先放大才框得住小零件，而放大之后下一个零件多半不在屏幕里，非得先挪图不可；
         // 可补零件状态下单指拖是画框，图根本挪不动。于是「不退出」反而把人锁死在原地。
         // 现在画完立刻交还单指（=挪图），要补下一个再点一次按钮，多一次点击换回自由移动。
-        addingPart = false
+        tool = .pan
 
         // 后台把框收紧到零件的实际边界
         let id = newPart.id
@@ -1033,6 +1692,7 @@ struct PartsListStepView: View {
                     piece.setGroup(current.group)
                     return piece
                 }
+                remember()
                 var next = parts
                 next.remove(at: index)
                 next.append(contentsOf: replacements)
@@ -1060,7 +1720,7 @@ struct PartsListStepView: View {
         let shown = parts.map { part in
             (id: part.id, page: part.pageIndex, rect: override?.bounds(for: part) ?? part.bounds,
              // 按连通区切出来的零件知道哪几格是自己的，框套着框不会重复算豆子
-             cut: part.maskCells != nil)
+             cut: part.beadMask != nil && shape(of: part) != nil)
         }
         var result: Set<UUID> = []
         for samePage in Dictionary(grouping: shown, by: \.page).values {
@@ -1085,6 +1745,7 @@ struct PartsListStepView: View {
         if part.hasCells || part.isGridConfirmed {
             pendingBounds = PendingBoundsChange(partId: id, bounds: newBounds)
         } else {
+            remember()
             applyBounds(newBounds, to: id)
         }
     }
@@ -1115,6 +1776,7 @@ struct PartsListStepView: View {
 
     private func commitRename() {
         guard let target = renamingPart, let index = parts.firstIndex(where: { $0.id == target.id }) else { return }
+        remember()
         let trimmed = renameText.trimmingCharacters(in: .whitespacesAndNewlines)
         parts[index].customName = trimmed.isEmpty ? nil : trimmed
         renamingPart = nil
@@ -1147,12 +1809,16 @@ private struct PartsBoxOverlay: View {
     let overlapping: Set<UUID>
     /// 分过组的零件按组描不同颜色
     let groupColors: [BoardPartsGroup: Color]
+    /// 零件自己的轮廓。返回 nil 的画框
+    let shape: (BeadPart) -> PartShape?
 
     var body: some View {
-        Canvas { context, _ in
+        Canvas { context, size in
+            let screen = CGRect(origin: .zero, size: size).insetBy(dx: -20, dy: -20), affine = transform.affine
             for (index, part) in parts.enumerated() where part.pageIndex == page {
                 let bounds = override?.bounds(for: part) ?? part.bounds
                 let r = transform.screenRect(bounds)
+                guard r.intersects(screen) else { continue }
                 // 选中的框换个颜色，不是加粗。图纸底色是浅粉、豆子里又有大片白，
                 // 原先「选中 = 白框 + 白色蒙版」在上面几乎看不出来 ——
                 // 用户补完一个零件，界面上没有任何地方告诉他「刚画的是这个、它选中了」。
@@ -1170,10 +1836,12 @@ private struct PartsBoxOverlay: View {
                 } else {
                     stroke = groupColors[part.group] ?? .cyan
                 }
+                let own = override?.partId == part.id ? nil : shape(part)
                 if selected {
-                    context.fill(Path(roundedRect: r, cornerRadius: 2), with: .color(.orange.opacity(0.3)))
+                    context.fill(own?.fill.applying(affine) ?? Path(roundedRect: r, cornerRadius: 2),
+                                 with: .color(.orange.opacity(own == nil ? 0.3 : 0.45)))
                 }
-                context.stroke(Path(roundedRect: r, cornerRadius: 2),
+                context.stroke(own?.outline.applying(affine) ?? Path(roundedRect: r, cornerRadius: 2),
                                with: .color(stroke),
                                lineWidth: (selected || isOverlapping) ? 2.5 : (groupColors[part.group] == nil ? 1 : 2))
 
@@ -1186,12 +1854,14 @@ private struct PartsBoxOverlay: View {
                 let badge = Text("\(index + 1)")
                     .font(.system(size: 9, weight: .bold))
                     .foregroundStyle(Color.black)
+                // 按轮廓画的贴着第一行的第一格：外框的左上角可能离零件老远，看着像是别的零件的号
+                let anchorX = own.map { transform.screenRect($0.runs[0]).minX } ?? r.minX
                 let badgeY = r.minY > 8 ? r.minY - 5 : r.minY + 5
                 context.fill(
-                    Path(ellipseIn: CGRect(x: r.minX - 6, y: badgeY - 6, width: 13, height: 13)),
+                    Path(ellipseIn: CGRect(x: anchorX - 6, y: badgeY - 6, width: 13, height: 13)),
                     with: .color(stroke)
                 )
-                context.draw(badge, at: CGPoint(x: r.minX + 0.5, y: badgeY))
+                context.draw(badge, at: CGPoint(x: anchorX + 0.5, y: badgeY))
             }
         }
     }
@@ -1227,7 +1897,7 @@ private func sameRect(_ a: CGRect, _ b: CGRect) -> Bool {
 
 // MARK: - 选中零件后的编辑把手（改大小 / 挪位置）
 
-/// 只在「正好选中一个零件」时出现：算法框歪了（框太大压到邻居、偏了一点），
+/// 只在「正好选中一个零件」、它又没有格子可用时出现：算法框歪了（框太大压到邻居、偏了一点），
 /// 或者用户自己画的框没画准，都在这里修。
 ///
 /// 交互刻意分两种，别互相打架：

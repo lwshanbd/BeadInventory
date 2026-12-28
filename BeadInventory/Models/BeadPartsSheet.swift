@@ -103,6 +103,30 @@ struct PartsGridCalibration: Codable, Equatable, Sendable {
     }
 }
 
+/// 网格上的一格。行列从 `PartsGridCalibration` 记的那两条格线数起，可以是负的。
+struct SheetCell: Hashable, Sendable {
+    var row: Int
+    var col: Int
+}
+
+extension PartsGridCalibration {
+    /// 图纸上这一点落在哪一格
+    func cell(at point: CGPoint) -> SheetCell {
+        SheetCell(row: Int(((Double(point.y) - originY) / cellHeight).rounded(.down)),
+                  col: Int(((Double(point.x) - originX) / cellWidth).rounded(.down)))
+    }
+
+    func center(of cell: SheetCell) -> CGPoint {
+        CGPoint(x: originX + (Double(cell.col) + 0.5) * cellWidth, y: originY + (Double(cell.row) + 0.5) * cellHeight)
+    }
+
+    /// 从左上那一格到右下那一格围成的一块（归一化）
+    func rect(from first: SheetCell, to last: SheetCell) -> CGRect {
+        CGRect(x: originX + Double(first.col) * cellWidth, y: originY + Double(first.row) * cellHeight,
+               width: Double(last.col - first.col + 1) * cellWidth, height: Double(last.row - first.row + 1) * cellHeight)
+    }
+}
+
 // MARK: - 零件在全局网格上占的那块
 
 /// 某个零件落在全局网格上的整数格区域。
@@ -246,13 +270,20 @@ struct BeadPart: Identifiable, Codable, Equatable, Sendable {
     /// **Optional 是为了老数据**（理由同 `gridConfirmed`）。
     var deletedCells: Set<Int>?
 
-    /// 分区对齐模式切零件时认出来的：框里哪几格是这个零件的豆子。一行一个字符串，一格一个字符，
+    /// 框里哪几格是这个零件的豆子，分区对齐模式用。切零件时认出来的；用户在零件清单里改过的，
+    /// 就是他定的那几格（见 `PartsCellEdit`）。一行一个字符串，一格一个字符，
     /// 见 `maskBead` / `maskBlank` / `maskOther`。零件挨得近时框会叠在一起，光有框说不清哪几格是它的。
     ///
     /// 改框、挪格线的地方要把它清掉，判色前由 `PartsSheetGrid.fillMissingMasks` 按新格子补。
+    /// 补的时候按图重认，用户改过的形状就没了，所以 `handShaped` 的零件能不清就不清。
     /// 别直接读它，读 `maskCells`。
     /// nil = 多零件模式的零件，或者还没补上、一颗豆子都没认出来的。**Optional 是为了老数据**（理由同 `gridConfirmed`）。
     var beadMask: [String]?
+
+    /// 占哪几格是用户在零件清单里改过的（合并、拆分、补零件、编辑格子，见 `PartsCellEdit`）。
+    /// 回「分区对齐」挪了网格会从头切零件，改过的就没了，有这种零件时要先问一句。
+    /// **Optional 是为了老数据**（理由同 `gridConfirmed`）。
+    var handShaped: Bool?
 
     /// 这个零件在立体作品里的位置，给 3D 视图用。只有网站导入的零件有，见 `PartSpace`。
     /// 按格子算出来的：改框、挪格线、合并的地方要跟 `beadMask` 一起清掉，清掉后不在 3D 里显示。
@@ -281,6 +312,13 @@ struct BeadPart: Identifiable, Codable, Equatable, Sendable {
         return found.isEmpty ? nil : Set(found)
     }
 
+    /// 哪几格是它的豆子，`[行][列]`。判过色就看颜色（用户可能擦过、补过），没判过看 `beadMask`。
+    /// 两样都没有时返回 nil。
+    var ownCells: [[Bool]]? {
+        if hasCells { return cells.map { $0.map(\.needsBead) } }
+        return maskCells?.map { $0.map { $0 == Self.maskBead } }
+    }
+
     /// 图纸上这一点是不是这个零件的豆子
     func hasMaskedBead(at point: CGPoint) -> Bool {
         guard let rect = gridRect, rect.contains(point), rows > 0, cols > 0, let beadMask,
@@ -288,6 +326,20 @@ struct BeadPart: Identifiable, Codable, Equatable, Sendable {
         let r = min(rows - 1, Int((point.y - rect.minY) / rect.height * CGFloat(rows)))
         let c = min(cols - 1, Int((point.x - rect.minX) / rect.width * CGFloat(cols)))
         return Array(beadMask[r]).indices.contains(c) && Array(beadMask[r])[c] == Self.maskBead
+    }
+
+    /// 跟另一个零件有没有同一颗豆子。框叠在一起不算：圆环里套着小零件是正常的。
+    func sharesBeads(with other: BeadPart) -> Bool {
+        guard let rect = gridRect, rect.intersects(other.bounds), let mine = maskCells, let theirs = other.maskCells else { return false }
+        for r in theirs.indices {
+            for c in theirs[r].indices where theirs[r][c] == Self.maskBead {
+                let cell = other.cellRect(row: r, col: c)
+                let row = Int(((cell.midY - rect.minY) / rect.height * CGFloat(rows)).rounded(.down))
+                let col = Int(((cell.midX - rect.minX) / rect.width * CGFloat(cols)).rounded(.down))
+                if mine.indices.contains(row), mine[row].indices.contains(col), mine[row][col] == Self.maskBead { return true }
+            }
+        }
+        return false
     }
 
     init(

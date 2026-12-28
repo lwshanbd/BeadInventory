@@ -19,6 +19,7 @@
 		A8F51D5E0A724576A96C2AD6 /* BeadPartsSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A0D7A272D1C4E3A8023F50F /* BeadPartsSheet.swift */; };
 		B7A1E0C14F0A4E1D9C2A0005 /* BeadPartsBoard.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7A1E0C14F0A4E1D9C2A0006 /* BeadPartsBoard.swift */; };
 		B7A1E0C14F0A4E1D9C2A0101 /* PartsSheetUsage.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7A1E0C14F0A4E1D9C2A0102 /* PartsSheetUsage.swift */; };
+		5A7336D721634FAD8A37BD65 /* PartsCellEdit.swift in Sources */ = {isa = PBXBuildFile; fileRef = 39E11A734A8D4C45822CB8F8 /* PartsCellEdit.swift */; };
 		92A6D96EF23F40C8BA712E90 /* PartsBitmap.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0163F38C7E6C447C8822049C /* PartsBitmap.swift */; };
 		7C3E1A2B4D5F60718293A4B5 /* PartsCellEnclosure.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7C3E1A2B4D5F60718293A4B6 /* PartsCellEnclosure.swift */; };
 		B5910BC0E8754A1EBE531732 /* PartsDetector.swift in Sources */ = {isa = PBXBuildFile; fileRef = F40AD7A4DA3740AEA95FBFB0 /* PartsDetector.swift */; };
@@ -47,6 +48,7 @@
 		B7A1E0C14F0A4E1D9C2A0B07 /* BoardSizeSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7A1E0C14F0A4E1D9C2A0B08 /* BoardSizeSheet.swift */; };
 		B7A1E0C14F0A4E1D9C2A0407 /* PartOriginalSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7A1E0C14F0A4E1D9C2A0408 /* PartOriginalSheet.swift */; };
 		C17A8827C9D740EC9FF81FA4 /* PartGroupMenu.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1E08048EA0954C58B8F20847 /* PartGroupMenu.swift */; };
+		D133A91712E447028A9638E2 /* PartShape.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3907C4066A774B389EEAC0AE /* PartShape.swift */; };
 		B7A1E0C14F0A4E1D9C2A0507 /* PartCellBrushView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7A1E0C14F0A4E1D9C2A0508 /* PartCellBrushView.swift */; };
 		B7A1E0C14F0A4E1D9C2A0307 /* BoardExternalDisplay.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7A1E0C14F0A4E1D9C2A0308 /* BoardExternalDisplay.swift */; };
 		B7A1E0C14F0A4E1D9C2A0607 /* BoardProjector.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7A1E0C14F0A4E1D9C2A0608 /* BoardProjector.swift */; };
@@ -189,6 +191,7 @@
 		5A0D7A272D1C4E3A8023F50F /* BeadPartsSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = BeadPartsSheet.swift; path = BeadInventory/Models/BeadPartsSheet.swift; sourceTree = SOURCE_ROOT; };
 		B7A1E0C14F0A4E1D9C2A0006 /* BeadPartsBoard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = BeadPartsBoard.swift; path = BeadInventory/Models/BeadPartsBoard.swift; sourceTree = SOURCE_ROOT; };
 		B7A1E0C14F0A4E1D9C2A0102 /* PartsSheetUsage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PartsSheetUsage.swift; path = BeadInventory/Models/PartsSheetUsage.swift; sourceTree = SOURCE_ROOT; };
+		39E11A734A8D4C45822CB8F8 /* PartsCellEdit.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PartsCellEdit.swift; path = BeadInventory/Models/PartsCellEdit.swift; sourceTree = SOURCE_ROOT; };
 		0163F38C7E6C447C8822049C /* PartsBitmap.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PartsBitmap.swift; path = BeadInventory/Managers/PartsBitmap.swift; sourceTree = SOURCE_ROOT; };
 		7C3E1A2B4D5F60718293A4B6 /* PartsCellEnclosure.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PartsCellEnclosure.swift; path = BeadInventory/Managers/PartsCellEnclosure.swift; sourceTree = SOURCE_ROOT; };
 		F40AD7A4DA3740AEA95FBFB0 /* PartsDetector.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PartsDetector.swift; path = BeadInventory/Managers/PartsDetector.swift; sourceTree = SOURCE_ROOT; };
@@ -217,6 +220,7 @@
 		B7A1E0C14F0A4E1D9C2A0B08 /* BoardSizeSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = BoardSizeSheet.swift; path = BeadInventory/Views/PatternHighlight/Parts/BoardSizeSheet.swift; sourceTree = SOURCE_ROOT; };
 		B7A1E0C14F0A4E1D9C2A0408 /* PartOriginalSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PartOriginalSheet.swift; path = BeadInventory/Views/PatternHighlight/Parts/PartOriginalSheet.swift; sourceTree = SOURCE_ROOT; };
 		1E08048EA0954C58B8F20847 /* PartGroupMenu.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PartGroupMenu.swift; path = BeadInventory/Views/PatternHighlight/Parts/PartGroupMenu.swift; sourceTree = SOURCE_ROOT; };
+		3907C4066A774B389EEAC0AE /* PartShape.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PartShape.swift; path = BeadInventory/Views/PatternHighlight/Parts/PartShape.swift; sourceTree = SOURCE_ROOT; };
 		B7A1E0C14F0A4E1D9C2A0508 /* PartCellBrushView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PartCellBrushView.swift; path = BeadInventory/Views/PatternHighlight/Parts/PartCellBrushView.swift; sourceTree = SOURCE_ROOT; };
 		B7A1E0C14F0A4E1D9C2A0308 /* BoardExternalDisplay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = BoardExternalDisplay.swift; path = BeadInventory/Views/PatternHighlight/Parts/BoardExternalDisplay.swift; sourceTree = SOURCE_ROOT; };
 		B7A1E0C14F0A4E1D9C2A0608 /* BoardProjector.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = BoardProjector.swift; path = BeadInventory/Views/PatternHighlight/Parts/BoardProjector.swift; sourceTree = SOURCE_ROOT; };
@@ -394,6 +398,7 @@
 				5A0D7A272D1C4E3A8023F50F /* BeadPartsSheet.swift */,
 				B7A1E0C14F0A4E1D9C2A0006 /* BeadPartsBoard.swift */,
 				B7A1E0C14F0A4E1D9C2A0102 /* PartsSheetUsage.swift */,
+				39E11A734A8D4C45822CB8F8 /* PartsCellEdit.swift */,
 				0163F38C7E6C447C8822049C /* PartsBitmap.swift */,
 				7C3E1A2B4D5F60718293A4B6 /* PartsCellEnclosure.swift */,
 				F40AD7A4DA3740AEA95FBFB0 /* PartsDetector.swift */,
@@ -417,6 +422,7 @@
 				B7A1E0C14F0A4E1D9C2A0108 /* BoardCanvas.swift */,
 				B7A1E0C14F0A4E1D9C2A0408 /* PartOriginalSheet.swift */,
 				1E08048EA0954C58B8F20847 /* PartGroupMenu.swift */,
+				3907C4066A774B389EEAC0AE /* PartShape.swift */,
 				B7A1E0C14F0A4E1D9C2A0B08 /* BoardSizeSheet.swift */,
 				B7A1E0C14F0A4E1D9C2A0508 /* PartCellBrushView.swift */,
 				B7A1E0C14F0A4E1D9C2A0308 /* BoardExternalDisplay.swift */,
@@ -859,6 +865,7 @@
 				A8F51D5E0A724576A96C2AD6 /* BeadPartsSheet.swift in Sources */,
 				B7A1E0C14F0A4E1D9C2A0005 /* BeadPartsBoard.swift in Sources */,
 				B7A1E0C14F0A4E1D9C2A0101 /* PartsSheetUsage.swift in Sources */,
+				5A7336D721634FAD8A37BD65 /* PartsCellEdit.swift in Sources */,
 				92A6D96EF23F40C8BA712E90 /* PartsBitmap.swift in Sources */,
 				7C3E1A2B4D5F60718293A4B5 /* PartsCellEnclosure.swift in Sources */,
 				B5910BC0E8754A1EBE531732 /* PartsDetector.swift in Sources */,
@@ -886,6 +893,7 @@
 				B7A1E0C14F0A4E1D9C2A0107 /* BoardCanvas.swift in Sources */,
 				B7A1E0C14F0A4E1D9C2A0407 /* PartOriginalSheet.swift in Sources */,
 				C17A8827C9D740EC9FF81FA4 /* PartGroupMenu.swift in Sources */,
+				D133A91712E447028A9638E2 /* PartShape.swift in Sources */,
 				B7A1E0C14F0A4E1D9C2A0B07 /* BoardSizeSheet.swift in Sources */,
 				B7A1E0C14F0A4E1D9C2A0507 /* PartCellBrushView.swift in Sources */,
 				B7A1E0C14F0A4E1D9C2A0307 /* BoardExternalDisplay.swift in Sources */,
