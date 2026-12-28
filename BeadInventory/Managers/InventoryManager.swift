@@ -651,7 +651,7 @@ class InventoryManager: ObservableObject {
     /// 里没有这些色号的条目：库存页看不到，补货也会静默没反应。
     /// 以后色表再加颜色，要加进这里。
     private static let lateAddedKakaCodes: Set<String> = Set(
-        ["KK-B173plus", "KK-B285", "KK-R126"] + (287...348).map { "KK-B\($0)" }
+        ["KK-B173plus", "KK-B285", "KK-R126"] + (286...348).map { "KK-B\($0)" }
     )
 
     /// 给已有的卡卡品牌补上后来新增的色号：库存 0，直接显示。

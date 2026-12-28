@@ -159,7 +159,7 @@ SwiftData  HistoryManager  AIServiceManager
 - JSON 里的立体坐标本来就是散开的，没有「装好之后」的位置，3D 视图（`PartsSpaceView`）只能再拉开，合不拢。
 
 ### Data Files
-- **`allcolors.json`：运行时唯一的色表**（662 条、660 个不重复色值，跨品牌色号，
+- **`allcolors.json`：运行时唯一的色表**（663 条、660 个不重复色值，跨品牌色号，
   `InventoryManager.loadAllColorsFromJSON` 读它）。要算「豆子颜色」相关的任何东西，一律用这份。
 - `color.json`：**没有进 App 包，也没有任何 Swift 代码读它**（291 条 MARD 色号 → hex）。
   只是份留在仓库里的参考数据。拿它做统计会得出跟屏幕不符的结论 —— 踩过一次。
