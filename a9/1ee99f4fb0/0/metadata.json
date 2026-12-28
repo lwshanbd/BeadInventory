@@ -1,0 +1,167 @@
+{
+  "cli_version": "0.7.7",
+  "checkpoint_id": "a91ee99f4fb0",
+  "session_id": "b9bc5b85-5483-4d4b-af1a-83ba54524030",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-28T01:35:39.412555Z",
+  "branch": "feat/zone-pick-cell-size",
+  "checkpoints_count": 4,
+  "files_touched": [
+    "BeadInventory/Localizable.xcstrings",
+    "BeadInventory/Managers/PartsSheetGrid.swift",
+    "BeadInventory/Views/PatternHighlight/Parts/PartsCellSizeStepView.swift",
+    "BeadInventory/Views/PatternHighlight/Parts/PartsSheetGridStepView.swift",
+    "CLAUDE.md"
+  ],
+  "agent": "Claude Code",
+  "model": "claude-opus-5-6",
+  "turn_id": "e3a4146f0c27",
+  "checkpoint_transcript_start": 10882,
+  "transcript_lines_at_start": 10882,
+  "token_usage": {
+    "input_tokens": 104,
+    "cache_creation_tokens": 215020,
+    "cache_read_tokens": 17891032,
+    "output_tokens": 85158,
+    "api_call_count": 49
+  },
+  "skill_events_version": 1,
+  "skill_events": [
+    {
+      "id": "claude-skill-toolu_01XTuc7fNukhb8ikD2DagPaJ",
+      "event_type": "tool_invocation",
+      "skill": {
+        "name": "pr-review-toolkit:review-pr"
+      },
+      "source": {
+        "agent": "claude-code",
+        "signal": "skill_tool_use",
+        "confidence": "explicit"
+      },
+      "turn_id": "e3a4146f0c27",
+      "transcript_anchor": {
+        "unit": "line",
+        "start": 993,
+        "end": 994,
+        "entry_ids": [
+          "aa398c43-4c1f-4dc9-8179-0a8e01fa9388"
+        ],
+        "tool_use_id": "toolu_01XTuc7fNukhb8ikD2DagPaJ"
+      },
+      "native": {
+        "tool_name": "Skill",
+        "tool_use_id": "toolu_01XTuc7fNukhb8ikD2DagPaJ"
+      },
+      "collapse": {
+        "target": "tool_pair",
+        "label": "Skill: pr-review-toolkit:review-pr",
+        "default_collapsed": true
+      }
+    },
+    {
+      "id": "claude-skill-toolu_011MRsnCHwaUiuebuiy962eP",
+      "event_type": "tool_invocation",
+      "skill": {
+        "name": "pr-dual-review"
+      },
+      "source": {
+        "agent": "claude-code",
+        "signal": "skill_tool_use",
+        "confidence": "explicit"
+      },
+      "turn_id": "e3a4146f0c27",
+      "transcript_anchor": {
+        "unit": "line",
+        "start": 6585,
+        "end": 6586,
+        "entry_ids": [
+          "986dea8c-3812-4c55-974d-6c9455d19f18"
+        ],
+        "tool_use_id": "toolu_011MRsnCHwaUiuebuiy962eP"
+      },
+      "native": {
+        "tool_name": "Skill",
+        "tool_use_id": "toolu_011MRsnCHwaUiuebuiy962eP"
+      },
+      "collapse": {
+        "target": "tool_pair",
+        "label": "Skill: pr-dual-review",
+        "default_collapsed": true
+      }
+    },
+    {
+      "id": "claude-skill-toolu_01PFJwuaY4FRp4DX3ki9o1fc",
+      "event_type": "tool_invocation",
+      "skill": {
+        "name": "pr-review-toolkit:review-pr"
+      },
+      "source": {
+        "agent": "claude-code",
+        "signal": "skill_tool_use",
+        "confidence": "explicit"
+      },
+      "turn_id": "e3a4146f0c27",
+      "transcript_anchor": {
+        "unit": "line",
+        "start": 6604,
+        "end": 6605,
+        "entry_ids": [
+          "fd415327-9548-4403-b942-2fc4b2fea46a"
+        ],
+        "tool_use_id": "toolu_01PFJwuaY4FRp4DX3ki9o1fc"
+      },
+      "native": {
+        "tool_name": "Skill",
+        "tool_use_id": "toolu_01PFJwuaY4FRp4DX3ki9o1fc"
+      },
+      "collapse": {
+        "target": "tool_pair",
+        "label": "Skill: pr-review-toolkit:review-pr",
+        "default_collapsed": true
+      }
+    }
+  ],
+  "session_metrics": {
+    "turn_count": 9
+  },
+  "initial_attribution": {
+    "calculated_at": "2026-12-28T01:35:36.002461Z",
+    "agent_lines": 0,
+    "agent_removed": 0,
+    "human_added": 0,
+    "human_modified": 0,
+    "human_removed": 53,
+    "total_committed": 0,
+    "total_lines_changed": 53,
+    "agent_percentage": 0,
+    "metric_version": 2
+  },
+  "prompt_attributions": [
+    {
+      "checkpoint_number": 1,
+      "user_lines_added": 432,
+      "user_lines_removed": 53,
+      "agent_lines_added": 0,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/skills/ios-simulator-skill/config.json": 9,
+        ".claude/agents/entire-search.md": 25,
+        ".claude/settings.json": 84,
+        ".codex/agents/entire-search.toml": 21,
+        ".codex/hooks.json": 77,
+        "BeadInventory.xcodeproj/xcshareddata/xcodecloud/manifest.json": 9,
+        "BeadInventory/Localizable.xcstrings": 2,
+        "BeadInventory/Managers/PartsSheetGrid.swift": 20,
+        "BeadInventory/Views/PatternHighlight/Parts/PartsCellSizeStepView.swift": 20,
+        "BeadInventory/Views/PatternHighlight/Parts/PartsSheetGridStepView.swift": 164,
+        "CLAUDE.md": 1
+      },
+      "user_removed_per_file": {
+        "BeadInventory/Localizable.xcstrings": 2,
+        "BeadInventory/Managers/PartsSheetGrid.swift": 10,
+        "BeadInventory/Views/PatternHighlight/Parts/PartsCellSizeStepView.swift": 14,
+        "BeadInventory/Views/PatternHighlight/Parts/PartsSheetGridStepView.swift": 27
+      }
+    }
+  ]
+}

@@ -1,0 +1,29 @@
+{
+  "cli_version": "0.7.7",
+  "checkpoint_id": "a91ee99f4fb0",
+  "strategy": "manual-commit",
+  "branch": "feat/zone-pick-cell-size",
+  "checkpoints_count": 4,
+  "files_touched": [
+    "BeadInventory/Localizable.xcstrings",
+    "BeadInventory/Managers/PartsSheetGrid.swift",
+    "BeadInventory/Views/PatternHighlight/Parts/PartsCellSizeStepView.swift",
+    "BeadInventory/Views/PatternHighlight/Parts/PartsSheetGridStepView.swift",
+    "CLAUDE.md"
+  ],
+  "sessions": [
+    {
+      "metadata": "/a9/1ee99f4fb0/0/metadata.json",
+      "transcript": "/a9/1ee99f4fb0/0/full.jsonl",
+      "content_hash": "/a9/1ee99f4fb0/0/content_hash.txt",
+      "prompt": "/a9/1ee99f4fb0/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 104,
+    "cache_creation_tokens": 215020,
+    "cache_read_tokens": 17891032,
+    "output_tokens": 85158,
+    "api_call_count": 49
+  }
+}
