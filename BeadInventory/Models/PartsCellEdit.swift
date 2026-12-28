@@ -96,7 +96,7 @@ enum PartsCellEdit {
 
     // MARK: - 框选
 
-    /// 框住了大半的零件。零件挨得近，要求整个都在框里的话很难框准。
+    /// 框住了大半的零件，「补一个零件」用。框选是清单页自己按画好的轮廓算的（`partsBoxed`），也是一半以上，要改一起改。
     static func covered(by boxed: Set<SheetCell>, in parts: [BeadPart], on grid: PartsGridCalibration) -> Set<UUID> {
         Set(parts.filter { part in
             guard let own = cells(of: part, on: grid) else { return false }
@@ -114,7 +114,7 @@ enum PartsCellEdit {
 
     /// 选中的零件和框住的格子合成一个零件，该占哪几格。
     ///
-    /// - 选了零件：它们整个算进来，再加上框里漏认的。旁边的零件只被框进来一点，不动它，多半是手拖歪了。
+    /// - 选了零件：它们整个算进来，再加上框里漏认的。旁边的零件只被框进来一点，不动它：方框绕不开旁边的零件。
     ///   用户擦掉、删掉的格子不算漏认的；
     /// - 一个零件都没选上：框的是漏认的零件，就取漏认的那些；框的是某个零件的一部分，就把那一部分分出来；
     /// - 框里什么都没认出来：用户说这里是零件，那就整框都算。
@@ -130,12 +130,14 @@ enum PartsCellEdit {
                 Set(candidates.filter { sheet?.looksMissed($0) == true }.map { renumbered($0, from: sheet?.grid(at: $0) ?? grid, to: place) })
                     .subtracting(taken)
             }
-            let whole = bridged(own.union(missed(boxed)), missed: missed)
+            let whole = bridged(own.union(clumps(missed(boxed), around: own)), missed: missed)
             return Combined(cells: whole, grid: place, added: whole.subtracting(own))
         }
         let taken = union(of: others, on: grid), missed = boxed.filter { sheet?.looksFilled($0) == true }.subtracting(taken)
         let inside = boxed.intersection(taken)
-        let whole = missed.isEmpty && inside.isEmpty ? boxed : missed.count >= inside.count ? missed : missed.union(inside)
+        // 框漏认的零件时难免蹭到旁边的，那不是要从它们身上分。只有一两格的漏认多半是水印，不算
+        let grazed = missed.count > 2 && inside.count * 2 < boxed.count
+        let whole = missed.isEmpty && inside.isEmpty ? boxed : grazed || missed.count >= inside.count ? missed : missed.union(inside)
         return Combined(cells: whole, grid: sheet?.grid(for: whole) ?? grid, added: whole)
     }
 
@@ -150,6 +152,13 @@ enum PartsCellEdit {
 
     private static func union(of parts: [BeadPart], on grid: PartsGridCalibration, numberedOn place: PartsGridCalibration? = nil) -> Set<SheetCell> {
         parts.reduce(into: []) { $0.formUnion(cells(of: $1, on: grid, numberedOn: place) ?? []) }
+    }
+
+    /// 去掉孤零零一两格的：多半是水印，或者画手放的分区标记。挨着 `own` 的留着，那是它漏认的边角。
+    static func clumps(_ missed: Set<SheetCell>, around own: Set<SheetCell>) -> Set<SheetCell> {
+        pieces(of: missed, diagonal: true).filter { piece in
+            piece.count > 2 || piece.contains { !own.isDisjoint(with: $0.neighbors + $0.corners) }
+        }.reduce(into: []) { $0.formUnion($1) }
     }
 
     /// 选中的几块之间还夹着漏认的格子时一起补上，不然合起来还是断的

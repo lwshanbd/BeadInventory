@@ -54,7 +54,7 @@ final class PartsCellEditTests: XCTestCase {
     func testBoxingTakesPartOfAPart() {
         let before = ["AAAAB", "AAAAB"]
         let start = parts(before)
-        let corner = PartsCellEdit.cells(in: CGRect(corner: at(-0.3, 3.05), to: at(2.2, 3.95)), on: grid)
+        let corner = PartsCellEdit.cells(in: CGRect(corner: at(0.2, 2.7), to: at(1.8, 4.3)), on: grid)
         XCTAssertEqual(corner, [SheetCell(row: 0, col: 3), SheetCell(row: 1, col: 3)])
         XCTAssertTrue(PartsCellEdit.covered(by: corner, in: start, on: grid).isEmpty)
         let piece = PartsCellEdit.combined([], boxed: corner, in: start, on: grid, sheet: nil)

@@ -50,7 +50,7 @@ struct PartsListStepView: View {
     var zones: [Int: [PartsGridBlock]] = [:]
     /// 每个区逐格看过的结果。框选、补零件时靠它知道哪些格子像有豆子却没算进零件
     var surveys: Binding<[UUID: PartsSheetCells]> = .constant([:])
-    /// 图纸色号表上一共多少颗，跟认出来的颗数摆在一起对照。0 = 没有色号表
+    /// 图纸色号表上一共多少颗，跟认出来的颗数摆在一起对照。0 = 没有色号表，或者用量是占位的
     var legendTotal = 0
     /// 判过色的零件添了新格子，给它们判颜色。判不了返回 nil
     var judge: (BeadPart) -> BeadPart? = { _ in nil }
@@ -115,22 +115,21 @@ struct PartsListStepView: View {
     private var selecting: Bool { tool == .select }
     /// 正盯着一个零件改它的格子
     private var editingCells: Bool { tool == .cut || tool == .paint }
-    /// 框选的这一下是从哪一点开始的，用来认出「换了一次拖动」：系统打断手势时不会回调 onEnded。
-    @State private var selectStart: CGPoint?
-    /// 框拖到一半变成了双指缩放，作废。
-    @State private var selectCancelled = false
+    /// 这个框是从哪一点开始拖的（屏幕坐标）
+    @State private var draftStart: CGPoint = .zero
     /// 选中的这批已经分过组、复制过，或者刚合并、刚补出来。再框、再点别的零件就是另起一批；没处理过的是往里加。
     @State private var selectionHandled = false
     /// 刚点「镜像复制」多出一份的零件。紧接着点「取消复制」只撤这几个，选中里原来就有两份的不动。
     @State private var justCopied: Set<UUID> = []
     /// 进清单时说明框选能做什么。用户点了「不再提示」就不再弹。
+    /// 键名是以前画圈时起的，不要改：改了等于换一个开关，点过「不再提示」的用户会再弹一次。
     @AppStorage("partsLassoIntroHidden") private var hidesSelectIntro = false
     @State private var showingSelectIntro = false
     // 以下几个只有分区对齐模式用
     @State private var shapes = PartShapeCache()
     /// 现在这张图纸的几个区都逐格看过了
     @State private var surveyed = false
-    /// 框住的格子
+    /// 框住的格子。从「待检查」点过来时，是那一处漏认的格子
     @State private var boxed: Boxed?
     /// 现在点「合并」会合成什么样
     @State private var plan: Plan?
@@ -190,6 +189,7 @@ struct PartsListStepView: View {
             if pages.count > 1 {
                 PartsPagePicker(count: pages.count, selection: $page)
             }
+            if !editingCells { spotsBar }
             // 横着的屏（Duo 横放、iPad 横屏、iPhone 横屏）上下叠放时，图一摆缩略图就被挤没了，
             // 所以左右各一半：左边图，右边缩略图和按钮。
             // 不用 ArrangementView：Duo 合上横放时它会把副栏整个收掉，缩略图和按钮都没了（排布页实测）。
@@ -200,7 +200,6 @@ struct PartsListStepView: View {
                             .frame(maxWidth: .infinity)
                         Divider()
                         VStack(spacing: 0) {
-                            if !editingCells { spotsBar }
                             // 正盯着一个零件改格子时不能换选别的
                             partGrid(overlapping: overlapping).allowsHitTesting(!editingCells)
                             footer
@@ -216,16 +215,14 @@ struct PartsListStepView: View {
                         preview(overlapping: overlapping)
                             .frame(maxHeight: drawing ? .infinity : 340)
                         Divider()
-                        if !drawing {
-                            spotsBar
-                            partGrid(overlapping: overlapping)
-                        }
+                        if !drawing { partGrid(overlapping: overlapping) }
                         footer
                     }
                 }
             }
         }
         .background(Theme.ColorToken.Surface.background)
+        .background(BackSwipeLock(locked: tool != .pan))
         .navigationTitle("零件清单")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -257,7 +254,7 @@ struct PartsListStepView: View {
         .alert("无法拆分此零件", isPresented: $splitFailed) {
             Button("知道了", role: .cancel) {}
         } message: {
-            Text("该区域在图上连成一片，无法自动拆分。如果确实是两个零件，可先将其删除，再分别框选出两个区域。")
+            Text("该区域在图上连成一片，无法自动拆分。如果确实是两个零件，可先将其删除，再点击「补一个」分别添加。")
         }
         .alert("调整零件范围？", isPresented: Binding(
             get: { pendingBounds != nil },
@@ -459,7 +456,7 @@ struct PartsListStepView: View {
                 }
                 PartsBoxOverlay(parts: parts, page: page, selection: shownSelection(transform), transform: transform,
                                 override: shownOverride, overlapping: overlapping,
-                                groupColors: groupColors, shape: shape(of:))
+                                groupColors: groupColors, gridsReady: gridsReady, shape: shape(of:))
                 if let plan, !editingCells {
                     plan.added.applying(transform.affine).fill(Color.orange.opacity(0.45))
                         .allowsHitTesting(false)
@@ -479,6 +476,8 @@ struct PartsListStepView: View {
                 if editingCells {
                     cellEditOverlay(transform).allowsHitTesting(false)
                     cellEditTouches(in: geo.size, transform: transform)
+                } else if tool != .pan {
+                    boxTouches(in: geo.size, transform: transform)
                 }
 
                 // 正好选中一个零件时，露出编辑把手：四条边中点各一个改大小，框内单指拖挪位置。
@@ -515,8 +514,8 @@ struct PartsListStepView: View {
             // 一根落在框外时，分属两个兄弟视图，各挂各的就合不成一次捏合 ——
             // 实测是框被拖走、图没放大。挂在共同的父级上，两根手指落在哪儿都算。
             // ZStack 铺满画布，所以 `startLocation` 是画布坐标。
-            // 编辑格子时不用它：那一层手势自己认双指（见 `cellEditTouches`），两套一起认会抖。
-            .simultaneousGesture(pinchGesture(in: geo.size), including: editingCells ? .subviews : .all)
+            // 在图上画的时候不用它：那几层手势自己认双指（见 `CanvasTouchLayer`），两套一起认会抖。
+            .simultaneousGesture(pinchGesture(in: geo.size), including: tool == .pan ? .all : .subviews)
             .onAppear { canvasSize = geo.size }
             .onChange(of: geo.size) { old, new in
                 canvasSize = new
@@ -547,7 +546,8 @@ struct PartsListStepView: View {
         )
     }
 
-    /// 可能认错的地方。按钮都不要浮在图上：会盖住零件，盖住的那几个看不见，也点不到、框不到
+    /// 可能认错的地方。按钮都不要浮在图上：会盖住零件，盖住的那几个看不见，也点不到、框不到。
+    /// 也不要放到图下面：选中零件后底部变高，这一行会往上跳，接着点下一处就点到缩略图上了。
     @ViewBuilder
     private var spotsBar: some View {
         if !spots.isEmpty {
@@ -568,7 +568,8 @@ struct PartsListStepView: View {
         }
     }
 
-    /// 手势层。触点永远是**真实屏幕点**，靠 `transform` 换成图纸上的归一化坐标。
+    /// 平时的手势层：点选、单指移动图片。在图上画的时候上面另盖一层（`boxTouches`、`cellEditTouches`）。
+    /// 触点永远是**真实屏幕点**，靠 `transform` 换成图纸上的归一化坐标。
     ///
     /// 一开始是把手势挂在 `.scaleEffect` 之后的视图上，指望 SwiftUI 把触点映射回
     /// 内容坐标系 —— 实测不是：放大到 4 倍再拖框，框会落到别的零件上。
@@ -582,128 +583,127 @@ struct PartsListStepView: View {
                 SimultaneousGesture(
                     SpatialTapGesture()
                         .onEnded { value in
-                            // 补零件时不响应点选：一次拖动结束时点选手势也会跟着触发，
-                            // 于是画完一个框会连带选中旁边一个（实测「已选 2 个」）。
-                            // 框选时的点选由下面的拖动手势按挪了多远来认，同一个原因。
-                            guard !addingPart, !selecting else { return }
                             toggleHit(atNormalized: transform.normalized(value.location))
                         },
-                    DragGesture(minimumDistance: selecting ? 0 : (addingPart ? 12 : 4))
+                    DragGesture(minimumDistance: 4)
                         .onChanged { value in
-                            if selecting {
-                                selectChanged(value)
-                            } else if addingPart {
-                                draftRect = CGRect(corner: value.startLocation, to: value.location)
-                            } else {
-                                focusRect = nil
-                                pan = clampPan(CGSize(
-                                    width: lastPan.width + value.translation.width,
-                                    height: lastPan.height + value.translation.height
-                                ), in: size)
-                            }
+                            focusRect = nil
+                            pan = clampPan(CGSize(
+                                width: lastPan.width + value.translation.width,
+                                height: lastPan.height + value.translation.height
+                            ), in: size)
                         }
-                        .onEnded { value in
-                            if selecting {
-                                selectEnded(value, transform: transform)
-                                return
-                            }
-                            guard addingPart else {
-                                lastPan = pan
-                                return
-                            }
-                            draftRect = nil
-                            // 「够不够大」按**手指在屏幕上划了多远**算：那个门槛是拿来挡
-                            // 误触的。不要求两个方向都够远 —— 只有一颗豆高的扁长零件
-                            // （一条边框、一行字）是真实存在的形状，拿「宽和高都得 ≥10」
-                            // 去卡，这种框会连个提示都没有地被丢掉。
-                            let movedFar = hypot(value.translation.width,
-                                                 value.translation.height) >= 10
-                            guard movedFar else { return }
-                            addPart(from: transform.normalized(value.startLocation),
-                                    to: transform.normalized(value.location))
-                        }
+                        .onEnded { _ in lastPan = pan }
                 )
             )
     }
 
-    private func selectChanged(_ value: DragGesture.Value) {
-        if selectStart != value.startLocation {
-            selectStart = value.startLocation
-            selectCancelled = false
-            draftRect = nil
-        }
-        if pinchContentAnchor != nil { selectCancelled = true }
-        let rect = CGRect(corner: value.startLocation, to: value.location)
-        // 没怎么挪就松手的是点选。拖开过就一直是框，拖回起点也不算点
-        if selectCancelled { draftRect = nil } else if draftRect != nil || max(rect.width, rect.height) >= 10 { draftRect = rect }
+    /// 补零件、框选：单指拖一个框。拖到一半落下第二根手指就是要缩放，那个框作废。
+    private func boxTouches(in size: CGSize, transform: PartsCanvasTransform) -> some View {
+        CanvasTouchLayer(
+            onOneFingerBegan: { draftStart = $0 },
+            onOneFingerChanged: { offset in
+                let rect = CGRect(corner: draftStart, to: CGPoint(x: draftStart.x + offset.width, y: draftStart.y + offset.height))
+                // 没拖开就松手的是点选。拖开过就一直是框，拖回起点也不算点
+                if draftRect != nil || Self.isOpened(rect) { draftRect = rect }
+            },
+            onOneFingerEnded: {
+                let drawn = draftRect
+                draftRect = nil
+                guard let drawn else {
+                    if selecting { toggleHit(atNormalized: transform.normalized(draftStart)) }
+                    return
+                }
+                guard Self.isOpened(drawn) else { return }
+                if selecting {
+                    select(drawn, transform: transform)
+                } else {
+                    addPart(from: transform.normalized(drawn.origin),
+                            to: transform.normalized(CGPoint(x: drawn.maxX, y: drawn.maxY)))
+                }
+            },
+            onOneFingerCancel: { draftRect = nil },
+            onTwoFingerBegan: { pinchBegan(at: $0, in: size) },
+            onTwoFingerChanged: { pinchChanged(to: $0, scale: $1, in: size) },
+            onTwoFingerEnded: { pinchEnded() },
+            onTap: { if selecting { toggleHit(atNormalized: transform.normalized($0)) } }
+        )
     }
 
     /// 图上画成选中的零件。框还没拖完就把框到的算进去，不用等松手才知道选了哪些。
     private func shownSelection(_ transform: PartsCanvasTransform) -> Set<UUID> {
-        guard selecting, let draftRect else { return selection }
+        guard selecting, let draftRect, Self.isOpened(draftRect) else { return selection }
         let hits = partsBoxed(in: visible(draftRect, transform: transform))
         guard !hits.isEmpty else { return selection }
         return (selectionHandled ? [] : selection).union(hits.map(\.id))
     }
 
-    /// 屏幕上的框换成图纸上的。放大后手指常会拖出画布，外面那些看不见的零件不算
+    /// 拖开了没有，挡掉误触。只看长的那一边：只有一颗豆高的扁长零件是真实存在的，拖出来的框就是很扁。
+    /// 拖开又拖回起点的也不算，那是不想要了
+    private static func isOpened(_ rect: CGRect) -> Bool { max(rect.width, rect.height) >= 10 }
+
+    /// 屏幕上的框换成图纸上的。放大后手指常会拖出画布，外面那些看不见的零件不算；图纸外面没有格子，也不算
     private func visible(_ rect: CGRect, transform: PartsCanvasTransform) -> CGRect {
         let shown = rect.intersection(CGRect(origin: .zero, size: transform.size))
         guard !shown.isNull else { return .null }
         return CGRect(corner: transform.normalized(shown.origin), to: transform.normalized(CGPoint(x: shown.maxX, y: shown.maxY)))
+            .intersection(roi)
     }
 
     /// 框住了大半的零件。零件挨得近，要求整个都在框里的话很难框准。
-    /// 不知道占哪几格的零件，看它的中心在不在框里。
+    /// 格子跟哪个区都对不上、或者还没对过格子的零件，看它的中心在不在框里。
     private func partsBoxed(in rect: CGRect) -> [BeadPart] {
-        guard !rect.isNull else { return [] }
-        // 每个区的网格不一样，框住了哪几行哪几列要分开算
-        var spans: [UUID: PartsCellEdit.Span] = [:]
-        return parts.filter { part in
+        parts.filter { part in
             guard part.pageIndex == page, rect.intersects(part.bounds) else { return false }
-            guard let shape = shape(of: part), let zone = shape.zone, let grid = zone.calibration,
-                  let span = spans[zone.id] ?? PartsCellEdit.span(of: rect, on: grid) else {
+            // 错开的零件，按它自己压着的网格算
+            guard let shape = shape(of: part), let span = shape.grid.flatMap({ PartsCellEdit.span(of: rect, on: $0) }) else {
                 return rect.contains(CGPoint(x: part.bounds.midX, y: part.bounds.midY))
             }
-            spans[zone.id] = span
             return shape.cells.filter(span.contains).count * 2 >= shape.cells.count
         }
     }
 
-    /// 框住了哪几格。漏认的零件不在清单里，只能靠格子框
+    /// 框住了哪几格，只算一个区的。漏认的零件不在清单里，得靠格子才知道框没框住
     private func cellsBoxed(in rect: CGRect, hits: [BeadPart]) -> Boxed? {
-        let rect = rect.intersection(roi)
-        guard !rect.isNull, let zone = zone(at: CGPoint(x: rect.midX, y: rect.midY)) ?? hits.lazy.compactMap({ shape(of: $0)?.zone }).first,
-              let grid = zone.calibration else { return nil }
-        // 框边压着图纸的边时，最外面那一排的中心可能在图外，那里没有格子
-        let cells = PartsCellEdit.cells(in: rect, on: grid).filter { roi.contains(grid.center(of: $0)) }
+        guard !rect.isNull, let zone = hits.lazy.compactMap({ shape(of: $0)?.zone }).first ?? zone(at: CGPoint(x: rect.midX, y: rect.midY))
+        else { return nil }
+        var cells = cells(in: rect, of: zone)
+        if !hits.isEmpty {
+            // 框到了整个的零件，框里就只有漏认的格子还有用。已经归了零件的不留：
+            // 一会儿把这几个零件点掉，会当成要从它们身上分一块
+            let sheet = surveys.wrappedValue[zone.id]
+            cells = cells.filter { sheet?.looksMissed($0) == true }
+            for part in parts where part.pageIndex == page && rect.intersects(part.bounds) { cells.subtract(shape(of: part)?.cells ?? []) }
+            cells = PartsCellEdit.clumps(cells, around: Set(hits.flatMap { shape(of: $0)?.cells ?? [] }))
+        }
         return cells.isEmpty ? nil : Boxed(zone: zone, cells: cells)
+    }
+
+    /// 框住了这个区的哪几格。零件整排错开的地方，按那里实际压着的网格算，不然会差一排
+    private func cells(in rect: CGRect, of zone: PartsGridBlock) -> Set<SheetCell> {
+        guard let grid = zone.calibration else { return [] }
+        let sheet = surveys.wrappedValue[zone.id], others = (zones[page] ?? []).filter { $0.id != zone.id }
+        return PartsCellEdit.cells(in: rect.insetBy(dx: -grid.cellWidth, dy: -grid.cellHeight), on: grid).filter { cell in
+            let own = sheet?.grid(at: cell) ?? grid, center = own.center(of: cell)
+            // 框边伸进别的区的不算：那边的格子是另一套，会把人家的豆子当成漏认的又算一遍
+            return roi.contains(center) && (zone.rect.contains(center) || !others.contains { $0.rect.contains(center) })
+                && PartsCellEdit.span(of: rect, on: own)?.contains(cell) == true
+        }
     }
 
     private func zone(at point: CGPoint) -> PartsGridBlock? {
         zones[page]?.first { $0.calibration?.isUsable == true && $0.rect.contains(point) }
     }
 
-    /// 框里的零件全选中。没怎么挪就松手的算点选。
-    private func selectEnded(_ value: DragGesture.Value, transform: PartsCanvasTransform) {
-        let drawn = draftRect, cancelled = selectCancelled
-        draftRect = nil
-        selectStart = nil
-        selectCancelled = false
-        guard !cancelled else { return }
-        guard let drawn else {
-            toggleHit(atNormalized: transform.normalized(value.startLocation))
-            return
-        }
-        // 拖开又拖回起点，就是不想选了
-        guard max(drawn.width, drawn.height) >= 10 else { return }
+    /// 框里的零件全选中。
+    private func select(_ drawn: CGRect, transform: PartsCanvasTransform) {
         let rect = visible(drawn, transform: transform), hits = partsBoxed(in: rect), inside = cellsBoxed(in: rect, hits: hits)
         guard !hits.isEmpty || inside != nil else { return }
         if selectionHandled { clearSelection() }
         selectionHandled = false
         selection.formUnion(hits.map(\.id))
         if let inside {
-            // 大零件一框框不完，分几次框的合在一起。离得远的是另一处，不合
+            // 大零件一次框不完，分几次框的合在一起。离得远的是另一处，不合
             let earlier = boxed.flatMap { $0.zone.id == inside.zone.id && PartsCellEdit.isNear($0.cells, inside.cells) ? $0.cells : nil }
             boxed = Boxed(zone: inside.zone, cells: inside.cells.union(earlier ?? []))
         }
@@ -716,8 +716,6 @@ struct PartsListStepView: View {
             .onChanged { value in
                 if pinchContentAnchor == nil {
                     pinchBegan(at: value.startLocation, in: size)
-                    selectCancelled = true
-                    if selecting { draftRect = nil }
                 }
                 pinchChanged(to: pinchScreenPoint, scale: value.magnification, in: size)
             }
@@ -951,6 +949,7 @@ struct PartsListStepView: View {
                     tool = .pan
                 } else {
                     tool = .add
+                    draftRect = nil
                     clearSelection()
                 }
             } label: {
@@ -979,6 +978,8 @@ struct PartsListStepView: View {
         Button {
             // 后面几步会给零件判颜色，回来再撤销就把颜色一起撤没了
             history = []
+            // 回来时从平常的样子开始，不要还停在框选里
+            tool = .pan
             onContinue()
         } label: {
             Label(gridsReady ? "下一步：底色和任意色" : "下一步：量格子",
@@ -992,8 +993,7 @@ struct PartsListStepView: View {
     /// 认出来多少，跟图纸自己写的数摆在一起：差得多就是有漏认、多认的
     private var summary: LocalizedStringKey {
         let beads = parts.reduce(0) { $0 + (shape(of: $1)?.count ?? 0) }
-        // 手动建的项目，用量常常只填一颗占位，拿来比没有意义
-        guard legendTotal * 10 > beads else { return "共 \(parts.count) 个零件，\(beads) 颗。\n点按零件进行修改，双指缩放，单指移动图片。" }
+        guard legendTotal > 0 else { return "共 \(parts.count) 个零件，\(beads) 颗。\n点按零件进行修改，双指缩放，单指移动图片。" }
         return "共 \(parts.count) 个零件，\(beads) 颗，图纸色号表合计 \(legendTotal) 颗。\n点按零件进行修改，双指缩放，单指移动图片。"
     }
 
@@ -1003,7 +1003,7 @@ struct PartsListStepView: View {
             // 四个操作 + 计数挤一行会换行成两层（实测在默认字号下就会），
             // 所以计数单独一行，按钮那行只放动词。
             HStack {
-                Text(selection.isEmpty ? "已框选 \(plan?.merged.cells.count ?? 0) 格" : "已选 \(selection.count) 个")
+                Text(selection.isEmpty ? "已选 \(plan?.merged.cells.count ?? 0) 格" : "已选 \(selection.count) 个")
                     .font(.footnote)
                     .foregroundStyle(Theme.ColorToken.Text.secondary)
                 Spacer()
@@ -1226,6 +1226,8 @@ struct PartsListStepView: View {
         parts = last
         if let changed, changed.pageIndex != page { page = changed.pageIndex }
         boxed = nil
+        // 分组撤掉了，这一批就还没处理过，再框是往里加
+        selectionHandled = false
         selection.formIntersection(last.map(\.id))
         if editingCells, editing == nil { tool = .pan }
         cutMissed = false
@@ -1461,8 +1463,9 @@ struct PartsListStepView: View {
                 found.append(Spot(rect: rects.dropFirst().reduce(rects[0]) { $0.union($1) }, boxed: Boxed(zone: zone, cells: cells)))
             }
         }
-        // 不超过四颗的零件很少见，多半是没连上的碎块，或者水印、插图的边
-        for part in onPage where part.handShaped != true && part.customName == nil && part.group == .regular {
+        // 不超过四颗的零件很少见，多半是没连上的碎块，或者水印、插图的边。插件本来就可能这么小。
+        // 分过组的照样列：框一大片来分组时，夹在里面的碎块用户多半没看到
+        for part in onPage where part.handShaped != true && part.customName == nil && part.group != .connector {
             if let count = shape(of: part)?.count, count <= 4 { found.append(Spot(rect: part.bounds, partId: part.id)) }
         }
         spots = found.filter { !checkedSpots.contains($0.rect) }
@@ -1539,7 +1542,7 @@ struct PartsListStepView: View {
         // 落在哪个区里，就按那个区的格子定，不用再对，也不走下面那一套。框住大半的零件一起并进来：
         // 认碎了的零件，用户会照着整个零件重新框一遍
         if let zone = zone(at: CGPoint(x: inImage.midX, y: inImage.midY)), let grid = zone.calibration {
-            let onPage = parts.filter { $0.pageIndex == page }, inside = PartsCellEdit.cells(in: inImage, on: grid)
+            let onPage = parts.filter { $0.pageIndex == page }, inside = cells(in: inImage, of: zone)
             let covered = PartsCellEdit.covered(by: inside, in: onPage, on: grid)
             let box = PartsCellEdit.framed(inside, covering: covered, in: onPage, on: grid)
             let merged = PartsCellEdit.combined(covered, boxed: box, in: onPage, on: grid, sheet: surveys.wrappedValue[zone.id])
@@ -1808,6 +1811,8 @@ private struct PartsBoxOverlay: View {
     let overlapping: Set<UUID>
     /// 分过组的零件按组描不同颜色
     let groupColors: [BoardPartsGroup: Color]
+    /// 分区对齐模式能框选，一次会选中一大批
+    let gridsReady: Bool
     /// 零件自己的轮廓。返回 nil 的画框
     let shape: (BeadPart) -> PartShape?
 
@@ -1848,9 +1853,9 @@ private struct PartsBoxOverlay: View {
                 //
                 // 小框不画号：一张图上五十几个零件，全画出来数字会叠成一团反而谁都看不清。
                 // 小零件靠「点一下高亮」认领 —— 点图上的框或点下面的缩略图，两边同时高亮。
-                // 框选了一大批的不标，全标出来照样叠成一团
+                // 分区对齐模式一次能框选一大批，选中十个以上就不标小框了，全标出来照样叠成一团
                 let bigEnough = min(r.width, r.height) >= 16
-                guard bigEnough || (selected && selection.count < 10) else { continue }
+                guard bigEnough || (selected && (selection.count < 10 || !gridsReady)) else { continue }
                 let badge = Text("\(index + 1)")
                     .font(.system(size: 9, weight: .bold))
                     .foregroundStyle(Color.black)

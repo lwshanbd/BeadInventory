@@ -142,7 +142,7 @@ struct PartsSheetFlowView: View {
     /// 非 nil 时「量格子」那屏一进去就翻到它，主按钮也变成「对好了，回核对颜色」——
     /// 用户是为一块回来的，让他把剩下四十八块再翻一遍才走得掉是说不过去的。
     @State private var regridTarget: UUID?
-    /// 返回清单重新框选后，继续查看离开时的零件；用身份避免增删后串号。
+    /// 返回清单改过框之后，继续查看离开时的零件；用身份避免增删后串号。
     @State private var lastGridPartId: UUID?
     /// 量格子时按编号跳去别的图纸的那一块。离开那一屏时清掉。
     @State private var jumpPartId: UUID?
@@ -370,7 +370,8 @@ struct PartsSheetFlowView: View {
                                 onEditCopies: alignsSheet ? { editCopies(of: $0, $1) } : nil,
                                 zones: alignsSheet ? appliedBlocks : [:],
                                 surveys: $surveys,
-                                legendTotal: legend.reduce(0) { $0 + $1.quantity },
+                                // 手动建的项目，每个色号默认填一颗占位。全是一颗的不拿来对照
+                                legendTotal: legend.contains { $0.quantity > 1 } ? legend.reduce(0) { $0 + $1.quantity } : 0,
                                 judge: judgeColors
                             )
                         case .cellSize:

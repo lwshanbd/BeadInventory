@@ -1021,16 +1021,6 @@
         }
       }
     },
-    "已框选 %lld 格" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%lld cells selected"
-          }
-        }
-      }
-    },
     "改名" : {
       "localizations" : {
         "en" : {
@@ -14502,12 +14492,12 @@
         }
       }
     },
-    "该区域在图上连成一片，无法自动拆分。如果确实是两个零件，可先将其删除，再分别框选出两个区域。" : {
+    "该区域在图上连成一片，无法自动拆分。如果确实是两个零件，可先将其删除，再点击「补一个」分别添加。" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "On the image it's one connected shape, with nowhere to cut. If it really is two pieces, delete it and drag a box over each of them."
+            "value" : "On the image it's one connected shape, with nowhere to cut. If it really is two pieces, delete it, then add each one with “Add a Piece”."
           }
         }
       }
