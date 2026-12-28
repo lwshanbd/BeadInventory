@@ -66,43 +66,27 @@ enum PartsCellEdit {
                   col: cell.col + Int(((own.originX - place.originX) / place.cellWidth).rounded()))
     }
 
-    /// 一圈里有哪几格，看格子的中心。
-    /// - Parameter outline: 手指画的那一圈（归一化），首尾自动连上
-    static func cells(inside outline: [CGPoint], on grid: PartsGridCalibration) -> Set<SheetCell> {
-        guard outline.count > 2, grid.isUsable else { return [] }
-        let points = outline.map { units($0, on: grid) }
-        let ys = points.map(\.y)
-        var cells: Set<SheetCell> = []
-        // 一行一行扫：从左往右碰到这一圈几次，每次是往上穿还是往下穿。两个方向的次数不一样多，就在圈里。
-        // 一笔绕了两圈也照样算在里面
-        for row in Int(ys.min()!.rounded(.down))...Int(ys.max()!.rounded(.down)) {
-            let y = Double(row) + 0.5
-            var crossings: [(x: Double, turn: Int)] = []
-            for (i, a) in points.enumerated() {
-                let b = points[(i + 1) % points.count]
-                if (a.y > y) != (b.y > y) { crossings.append((a.x + (y - a.y) / (b.y - a.y) * (b.x - a.x), a.y > y ? 1 : -1)) }
-            }
-            crossings.sort { $0.x < $1.x }
-            var turns = 0
-            for (from, to) in zip(crossings, crossings.dropFirst()) {
-                turns += from.turn
-                let first = Int((from.x - 0.5).rounded(.up)), last = Int((to.x - 0.5).rounded(.down))
-                guard turns != 0, first <= last else { continue }
-                for col in first...last { cells.insert(SheetCell(row: row, col: col)) }
-            }
-        }
-        return cells
+    /// 框住的几行几列
+    struct Span {
+        let rows: ClosedRange<Int>
+        let cols: ClosedRange<Int>
+        func contains(_ cell: SheetCell) -> Bool { rows.contains(cell.row) && cols.contains(cell.col) }
     }
 
-    /// 框住了哪几格，看格子的中心。顺着一颗豆高的零件拖出来的框很扁，一格的中心都没碰到，就算它压着的那一排。
-    static func cells(in rect: CGRect, on grid: PartsGridCalibration) -> Set<SheetCell> {
-        guard grid.isUsable else { return [] }
+    /// 框住了哪几行哪几列，看格子的中心。顺着一颗豆高的零件拖出来的框很扁，一格的中心都没碰到，就算它压着的那一排。
+    static func span(of rect: CGRect, on grid: PartsGridCalibration) -> Span? {
+        guard grid.isUsable, !rect.isNull, !rect.isInfinite else { return nil }
         let a = units(CGPoint(x: rect.minX, y: rect.minY), on: grid), b = units(CGPoint(x: rect.maxX, y: rect.maxY), on: grid)
         func covered(_ from: Double, _ to: Double) -> ClosedRange<Int> {
             let first = Int((from - 0.5).rounded(.up)), last = Int((to - 0.5).rounded(.down)), middle = Int(((from + to) / 2).rounded(.down))
             return first <= last ? first...last : middle...middle
         }
-        return Set(covered(a.y, b.y).flatMap { row in covered(a.x, b.x).map { SheetCell(row: row, col: $0) } })
+        return Span(rows: covered(a.y, b.y), cols: covered(a.x, b.x))
+    }
+
+    static func cells(in rect: CGRect, on grid: PartsGridCalibration) -> Set<SheetCell> {
+        guard let span = span(of: rect, on: grid) else { return [] }
+        return Set(span.rows.flatMap { row in span.cols.map { SheetCell(row: row, col: $0) } })
     }
 
     /// 归一化坐标换成以格为单位
@@ -110,13 +94,13 @@ enum PartsCellEdit {
         ((Double(point.x) - grid.originX) / grid.cellWidth, (Double(point.y) - grid.originY) / grid.cellHeight)
     }
 
-    // MARK: - 圈选
+    // MARK: - 框选
 
-    /// 圈住了大半的零件。零件挨得近，要求整个都在圈里的话很难圈准。
-    static func covered(by circled: Set<SheetCell>, in parts: [BeadPart], on grid: PartsGridCalibration) -> Set<UUID> {
+    /// 框住了大半的零件。零件挨得近，要求整个都在框里的话很难框准。
+    static func covered(by boxed: Set<SheetCell>, in parts: [BeadPart], on grid: PartsGridCalibration) -> Set<UUID> {
         Set(parts.filter { part in
             guard let own = cells(of: part, on: grid) else { return false }
-            return own.filter(circled.contains).count * 2 >= own.count
+            return own.filter(boxed.contains).count * 2 >= own.count
         }.map(\.id))
     }
 
@@ -128,13 +112,13 @@ enum PartsCellEdit {
         return touched.count * 2 < box.count ? box.subtracting(touched) : box
     }
 
-    /// 选中的零件和圈住的格子合成一个零件，该占哪几格。
+    /// 选中的零件和框住的格子合成一个零件，该占哪几格。
     ///
-    /// - 选了零件：它们整个算进来，再加上圈里漏认的。旁边的零件只被圈进来一点，不动它，多半是手画歪了。
+    /// - 选了零件：它们整个算进来，再加上框里漏认的。旁边的零件只被框进来一点，不动它，多半是手拖歪了。
     ///   用户擦掉、删掉的格子不算漏认的；
-    /// - 一个零件都没选上：圈的是漏认的零件，就取漏认的那些；圈的是某个零件的一部分，就把那一部分分出来；
-    /// - 圈里什么都没认出来：用户说这里是零件，那就整圈都算。
-    static func combined(_ selected: Set<UUID>, circled: Set<SheetCell>, in parts: [BeadPart],
+    /// - 一个零件都没选上：框的是漏认的零件，就取漏认的那些；框的是某个零件的一部分，就把那一部分分出来；
+    /// - 框里什么都没认出来：用户说这里是零件，那就整框都算。
+    static func combined(_ selected: Set<UUID>, boxed: Set<SheetCell>, in parts: [BeadPart],
                          on grid: PartsGridCalibration, sheet: PartsSheetCells?) -> Combined {
         let chosen = parts.filter { selected.contains($0.id) }, others = parts.filter { !selected.contains($0.id) }
         // 几块的起点可能错开得不一样，都压到最大的那块的网格上
@@ -146,12 +130,12 @@ enum PartsCellEdit {
                 Set(candidates.filter { sheet?.looksMissed($0) == true }.map { renumbered($0, from: sheet?.grid(at: $0) ?? grid, to: place) })
                     .subtracting(taken)
             }
-            let whole = bridged(own.union(missed(circled)), missed: missed)
+            let whole = bridged(own.union(missed(boxed)), missed: missed)
             return Combined(cells: whole, grid: place, added: whole.subtracting(own))
         }
-        let taken = union(of: others, on: grid), missed = circled.filter { sheet?.looksFilled($0) == true }.subtracting(taken)
-        let inside = circled.intersection(taken)
-        let whole = missed.isEmpty && inside.isEmpty ? circled : missed.count >= inside.count ? missed : missed.union(inside)
+        let taken = union(of: others, on: grid), missed = boxed.filter { sheet?.looksFilled($0) == true }.subtracting(taken)
+        let inside = boxed.intersection(taken)
+        let whole = missed.isEmpty && inside.isEmpty ? boxed : missed.count >= inside.count ? missed : missed.union(inside)
         return Combined(cells: whole, grid: sheet?.grid(for: whole) ?? grid, added: whole)
     }
 
@@ -179,7 +163,7 @@ enum PartsCellEdit {
         return result
     }
 
-    /// 圈住的格子离零件近不近，中间最多隔三格。隔得远的不会是同一个零件。
+    /// 框住的格子离零件近不近，中间最多隔三格。隔得远的不会是同一个零件。
     static func isNear(_ a: Set<SheetCell>, _ b: Set<SheetCell>) -> Bool {
         guard let a = Box(a), let b = Box(b) else { return false }
         return a.first.row - 4 <= b.last.row && b.first.row - 4 <= a.last.row

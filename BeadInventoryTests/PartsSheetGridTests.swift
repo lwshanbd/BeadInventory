@@ -242,9 +242,9 @@ final class PartsSheetGridTests: XCTestCase {
         XCTAssertNil(PartsSheetGrid.fit(work: .whole(blank), rect: whole))
     }
 
-    /// 圈、框漏认的零件时会带进来空白，空白不能算豆子：它也会判出颜色，多带一排就多扣一排。
+    /// 框漏认的零件时会带进来空白，空白不能算豆子：它也会判出颜色，多带一排就多扣一排。
     /// 用户擦掉、删掉的格子，合并时也不能又当成漏认的加回来。
-    func testCirclingSkipsBlankAndRemovedCells() throws {
+    func testBoxingSkipsBlankAndRemovedCells() throws {
         let whole = CGRect(x: 0, y: 0, width: 1, height: 1)
         let found = PartsSheetGrid.extract(work: sheet(), block: PartsGridBlock(rect: whole, calibration: calibration),
                                            within: whole, page: 0)
@@ -253,7 +253,7 @@ final class PartsSheetGridTests: XCTestCase {
         // 右边那条当成漏认的，不在清单里
         let strip = block(8..<10), listed = found.parts.filter { PartsCellEdit.cells(of: $0, on: calibration) != strip }
         func combined(_ selected: Set<UUID>) -> Set<SheetCell> {
-            PartsCellEdit.combined(selected, circled: block(7..<11), in: listed, on: calibration, sheet: seen).cells
+            PartsCellEdit.combined(selected, boxed: block(7..<11), in: listed, on: calibration, sheet: seen).cells
         }
         XCTAssertEqual(combined([]), strip)
         let ring = try XCTUnwrap(listed.first { $0.cols == 7 }), own = try XCTUnwrap(PartsCellEdit.cells(of: ring, on: calibration))
