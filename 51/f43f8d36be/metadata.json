@@ -1,0 +1,23 @@
+{
+  "cli_version": "0.7.7",
+  "checkpoint_id": "51f43f8d36be",
+  "strategy": "manual-commit",
+  "branch": "fix/dark-beads-gray-lines",
+  "checkpoints_count": 4,
+  "files_touched": null,
+  "sessions": [
+    {
+      "metadata": "/51/f43f8d36be/0/metadata.json",
+      "transcript": "/51/f43f8d36be/0/full.jsonl",
+      "content_hash": "/51/f43f8d36be/0/content_hash.txt",
+      "prompt": "/51/f43f8d36be/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 1564,
+    "cache_creation_tokens": 4488230,
+    "cache_read_tokens": 368786556,
+    "output_tokens": 1313051,
+    "api_call_count": 733
+  }
+}
