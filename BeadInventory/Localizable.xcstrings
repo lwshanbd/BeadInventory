@@ -981,7 +981,7 @@
         }
       }
     },
-    "圈选一批零件后，可进行以下操作：\n\n分组：例如分为头、身体、插件等。排板时零件只在组内打乱，不同组的零件不会混在一起。\n\n镜像复制：为选中的零件各添加一份镜像。\n\n合并：将圈选的部分合为一个零件，无需重新对齐网格。" : {
+    "框选一批零件后，可进行以下操作：\n\n分组：例如分为头、身体、插件等。排板时零件只在组内打乱，不同组的零件不会混在一起。\n\n镜像复制：为选中的零件各添加一份镜像。\n\n合并：将框选的部分合为一个零件，无需重新对齐网格。" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -1001,7 +1001,7 @@
         }
       }
     },
-    "圈选零件并分组" : {
+    "框选零件并分组" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -1017,16 +1017,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Drag a box. The cells inside become one piece."
-          }
-        }
-      }
-    },
-    "已圈出 %lld 格" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%lld cells circled"
           }
         }
       }
@@ -1121,7 +1111,7 @@
         }
       }
     },
-    "结束圈选" : {
+    "结束框选" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -1141,12 +1131,12 @@
         }
       }
     },
-    "在图上圈出要选择的零件" : {
+    "在图上拖动，框选零件" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Draw around the pieces to select"
+            "value" : "Drag on the pattern to select pieces"
           }
         }
       }
@@ -14502,12 +14492,12 @@
         }
       }
     },
-    "该区域在图上连成一片，无法自动拆分。如果确实是两个零件，可先将其删除，再分别框选出两个区域。" : {
+    "该区域在图上连成一片，无法自动拆分。如果确实是两个零件，可先将其删除，再点击「补一个」分别添加。" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "On the image it's one connected shape, with nowhere to cut. If it really is two pieces, delete it and drag a box over each of them."
+            "value" : "On the image it's one connected shape, with nowhere to cut. If it really is two pieces, delete it, then add each one with “Add a Piece”."
           }
         }
       }

@@ -39,7 +39,7 @@ final class PartsCellEditTests: XCTestCase {
     func testMergesFragmentsWithoutRealigning() throws {
         let before = ["AA.BB", "AA.BB", "..C.."]
         let start = parts(before)
-        let merged = PartsCellEdit.combined([start[0].id, start[1].id], circled: [], in: start, on: grid, sheet: nil)
+        let merged = PartsCellEdit.combined([start[0].id, start[1].id], boxed: [], in: start, on: grid, sheet: nil)
         let after = PartsCellEdit.assign(merged.cells, to: start[0], in: start, on: grid)
         XCTAssertEqual(art(after, like: before), ["AA.AA", "AA.AA", "..C.."])
         XCTAssertEqual(after.map(\.id), [start[0].id, start[2].id])
@@ -50,22 +50,19 @@ final class PartsCellEditTests: XCTestCase {
         XCTAssertNotNil(whole.maskCells)
     }
 
-    /// 圈住零件的一部分就把那一部分分出来，原来的少掉那几格。旁边的零件只被圈进来一点，不动它。
-    func testCirclingTakesPartOfAPart() {
+    /// 框住零件的一部分就把那一部分分出来，原来的少掉那几格。旁边的零件只被框进来一点，不动它。
+    func testBoxingTakesPartOfAPart() {
         let before = ["AAAAB", "AAAAB"]
         let start = parts(before)
-        let circle = [at(-0.3, 3.05), at(-0.3, 3.95), at(2.2, 3.95), at(2.2, 3.05)]
-        let corner = PartsCellEdit.cells(inside: circle, on: grid)
+        let corner = PartsCellEdit.cells(in: CGRect(corner: at(0.2, 2.7), to: at(1.8, 4.3)), on: grid)
         XCTAssertEqual(corner, [SheetCell(row: 0, col: 3), SheetCell(row: 1, col: 3)])
-        // 一笔绕了两圈也一样
-        XCTAssertEqual(PartsCellEdit.cells(inside: circle + circle, on: grid), corner)
         XCTAssertTrue(PartsCellEdit.covered(by: corner, in: start, on: grid).isEmpty)
-        let piece = PartsCellEdit.combined([], circled: corner, in: start, on: grid, sheet: nil)
+        let piece = PartsCellEdit.combined([], boxed: corner, in: start, on: grid, sheet: nil)
         let after = PartsCellEdit.assign(piece.cells, to: BeadPart(customName: "N", rowBand: 0, bounds: .zero), in: start, on: grid)
         XCTAssertEqual(art(after, like: before), ["AAANB", "AAANB"])
 
         // 选了 B，又顺手蹭到 A 的两格：只有 B
-        XCTAssertEqual(PartsCellEdit.combined([start[1].id], circled: corner, in: start, on: grid, sheet: nil).cells, cells(before, "B"))
+        XCTAssertEqual(PartsCellEdit.combined([start[1].id], boxed: corner, in: start, on: grid, sheet: nil).cells, cells(before, "B"))
     }
 
     /// 「补一个零件」的框边压到邻居一列，补的是框里那一块，邻居一格不少。大半都框在零件里面，才是要从它身上分一块。
@@ -147,7 +144,7 @@ final class PartsCellEditTests: XCTestCase {
         for half in [kept, given] { XCTAssertEqual(half.minX, whole.minX, accuracy: 1e-9) }
 
         // 跟没错开的合到一起，一格不多一格不少
-        let all = PartsCellEdit.combined(Set(start.map(\.id)), circled: [], in: start, on: grid, sheet: nil)
+        let all = PartsCellEdit.combined(Set(start.map(\.id)), boxed: [], in: start, on: grid, sheet: nil)
         let merged = PartsCellEdit.assign(all.cells, to: start[0], in: start, on: grid)
         XCTAssertEqual(art(merged, like: before), ["AAA", "AAA", "...", "AAA", "AAA"])
     }
@@ -161,7 +158,7 @@ final class PartsCellEditTests: XCTestCase {
             start[i].bounds = start[i].gridRect!
             start[i].cells = Array(repeating: Array(repeating: .code(i == 0 ? "H1" : "K1"), count: 3), count: start[i].rows)
         }
-        let merged = PartsCellEdit.combined(Set(start.map(\.id)), circled: [], in: start, on: grid, sheet: nil)
+        let merged = PartsCellEdit.combined(Set(start.map(\.id)), boxed: [], in: start, on: grid, sheet: nil)
         let after = PartsCellEdit.assign(merged.cells, to: start[1], in: start, on: grid)
         XCTAssertEqual(after.count, 1)
         XCTAssertEqual(after[0].cells, [["H1", "H1", "H1"], ["K1", "K1", "K1"], ["K1", "K1", "K1"]].map { $0.map { .code($0) } })

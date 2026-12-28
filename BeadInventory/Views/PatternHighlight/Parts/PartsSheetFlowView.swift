@@ -22,7 +22,7 @@
 //
 //      圈零件区之后不找零件，先去「分区对齐」（`PartsSheetGridStepView`）：用户圈出每个区，
 //      每个区对准一次格子，再按连通区切出零件，然后到零件清单
-//      清单之后直接去底色，不逐个看零件；分组和镜像复制在清单里圈选一批来做。
+//      清单之后直接去底色，不逐个看零件；分组和镜像复制在清单里框选一批来做。
 //      不在任何区里的零件先各自自动对一次格线，对不上的才要去「量格子」手动对
 //
 //  多零件模式的步骤一步都不受影响。两种模式的数据存在同一列，用 `isSheetAligned` 区分是谁做的；
@@ -142,7 +142,7 @@ struct PartsSheetFlowView: View {
     /// 非 nil 时「量格子」那屏一进去就翻到它，主按钮也变成「对好了，回核对颜色」——
     /// 用户是为一块回来的，让他把剩下四十八块再翻一遍才走得掉是说不过去的。
     @State private var regridTarget: UUID?
-    /// 返回清单重新框选后，继续查看离开时的零件；用身份避免增删后串号。
+    /// 返回清单改过框之后，继续查看离开时的零件；用身份避免增删后串号。
     @State private var lastGridPartId: UUID?
     /// 量格子时按编号跳去别的图纸的那一块。离开那一屏时清掉。
     @State private var jumpPartId: UUID?
@@ -370,7 +370,8 @@ struct PartsSheetFlowView: View {
                                 onEditCopies: alignsSheet ? { editCopies(of: $0, $1) } : nil,
                                 zones: alignsSheet ? appliedBlocks : [:],
                                 surveys: $surveys,
-                                legendTotal: legend.reduce(0) { $0 + $1.quantity },
+                                // 手动建的项目，每个色号默认填一颗占位。全是一颗的不拿来对照
+                                legendTotal: legend.contains { $0.quantity > 1 } ? legend.reduce(0) { $0 + $1.quantity } : 0,
                                 judge: judgeColors
                             )
                         case .cellSize:

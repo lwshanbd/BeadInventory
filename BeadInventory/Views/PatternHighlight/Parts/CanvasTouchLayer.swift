@@ -2,7 +2,7 @@
 //  CanvasTouchLayer.swift
 //  BeadInventory
 //
-//  「量格子」、「分区对齐」和零件清单里编辑格子共用的手势层：单指拖动一套，双指（捏合 + 平移）一套。
+//  「量格子」、「分区对齐」和零件清单里框选、补零件、编辑格子共用的手势层：单指拖动一套，双指（捏合 + 平移）一套。
 //
 //  为什么不用 SwiftUI 的 DragGesture + MagnifyGesture：
 //  单指拖动要拿去挪网格了，平移图片只能交给双指。而 `MagnifyGesture` 在 iOS 17 上
@@ -148,6 +148,33 @@ struct CanvasTouchLayer: UIViewRepresentable {
         func gestureRecognizer(_ g: UIGestureRecognizer,
                                shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
             other.view === g.view
+        }
+    }
+}
+
+/// 在图上画的时候关掉右滑返回。从屏幕最左边起手往右拖，系统会当成返回，选中的、能撤销的就全没了。
+/// 要整个关掉：贴着屏幕边的触摸，系统先拿去认返回，画布上的手势抢不过它。
+struct BackSwipeLock: UIViewRepresentable {
+    let locked: Bool
+
+    func makeUIView(context: Context) -> LockView { LockView() }
+    func updateUIView(_ view: LockView, context: Context) { view.locked = locked }
+
+    final class LockView: UIView {
+        var locked = false { didSet { if locked != oldValue { allowBackSwipe(!locked) } } }
+        private weak var navigation: UINavigationController?
+
+        /// 离开这一屏就恢复。重新出现时**不能**再去关：那时可能正右滑返回到一半，一关就掐断了，画面会卡死在半路
+        override func willMove(toWindow newWindow: UIWindow?) {
+            super.willMove(toWindow: newWindow)
+            if newWindow == nil, locked { allowBackSwipe(true) }
+        }
+
+        private func allowBackSwipe(_ allowed: Bool) {
+            navigation = navigation ?? sequence(first: self as UIResponder, next: \.next).lazy
+                .compactMap { ($0 as? UIViewController)?.navigationController }.first
+            navigation?.interactivePopGestureRecognizer?.isEnabled = allowed
+            if #available(iOS 26.0, *) { navigation?.interactiveContentPopGestureRecognizer?.isEnabled = allowed }
         }
     }
 }

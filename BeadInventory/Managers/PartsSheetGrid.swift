@@ -101,7 +101,7 @@ struct PartsSheetCells: Sendable {
         func distance(to other: Drift) -> Double { max(abs(x - other.x), abs(y - other.y)) }
     }
 
-    /// 像是有豆子的格子，拿不准的也算。用户圈了、框了这一片，说明这里就是有东西
+    /// 像是有豆子的格子，拿不准的也算。用户框了这一片，说明这里就是有东西
     func looksFilled(_ cell: SheetCell) -> Bool {
         index(of: cell).map { beads[$0] || maybe[$0] } ?? false
     }
