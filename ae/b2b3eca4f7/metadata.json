@@ -1,0 +1,27 @@
+{
+  "cli_version": "0.7.7",
+  "checkpoint_id": "aeb2b3eca4f7",
+  "strategy": "manual-commit",
+  "branch": "fix/ruled-paper",
+  "checkpoints_count": 4,
+  "files_touched": [
+    "BeadInventory/Managers/PartsSheetGrid.swift",
+    "BeadInventoryTests/PartsSheetGridTests.swift",
+    "CLAUDE.md"
+  ],
+  "sessions": [
+    {
+      "metadata": "/ae/b2b3eca4f7/0/metadata.json",
+      "transcript": "/ae/b2b3eca4f7/0/full.jsonl",
+      "content_hash": "/ae/b2b3eca4f7/0/content_hash.txt",
+      "prompt": "/ae/b2b3eca4f7/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 1730,
+    "cache_creation_tokens": 4874144,
+    "cache_read_tokens": 396204518,
+    "output_tokens": 1404142,
+    "api_call_count": 812
+  }
+}
