@@ -191,7 +191,7 @@ enum PartsCellEdit {
 
     // MARK: - 拆开
 
-    /// 沿手指画的线切开。没有切断时返回 nil。
+    /// 沿手指画的线切开。划在本来就有的缝里，就从缝那里分开（见 `apart`）。两样都不是时返回 nil。
     /// - Parameters:
     ///   - line: 归一化坐标
     ///   - ownGrid: 零件自己的网格（见 `grid(of:in:)`），错开的也得切得准
@@ -221,8 +221,11 @@ enum PartsCellEdit {
                 }
             }
         }
-        // 合并过的零件，几块之间常常本来就隔着一道缝。只看这条线切开了哪几块
-        let blocks = pieces(of: cells).map { pieces(of: $0, cut: cut) }
+        // 有的零件几块之间本来就隔着一道缝：合并过的，或者擦掉了中间连着的格子。先看这条线切开了哪几块
+        let whole = pieces(of: cells), blocks = whole.map { pieces(of: $0, cut: cut) }
+        // 沿着缝划，手一抖就会从边上蹭下来几格。穿过缝的地方比蹭下来的多，要分开的就是缝两边的
+        let grazed = blocks.joined().reduce(0) { $0 + $1.count } - blocks.reduce(0) { $0 + $1[0].count }
+        if let (sides, crossings) = apart(whole, by: points), crossings * 2 > grazed { return sides }
         var found = blocks.filter { $0.count > 1 }.flatMap { $0 }.sorted { $0.count > $1.count }
         guard !found.isEmpty else { return nil }
         // 线画得抖，会在边上蹭下来一两格：还给挨着的那块
@@ -236,6 +239,70 @@ enum PartsCellEdit {
         // 没被切到的还跟着最大的那份，它还是原来的零件
         blocks.filter { $0.count == 1 }.forEach { found[0].formUnion($0[0]) }
         return found
+    }
+
+    /// 线划在本来就不连着的两块之间，就从那里分开。没有穿过哪道缝时返回 nil。
+    /// - Returns: 分成的几份，从大到小；线在几处穿过了缝
+    private static func apart(_ blocks: [Set<SheetCell>],
+                              by line: [(x: Double, y: Double)]) -> (sides: [Set<SheetCell>], crossings: Int)? {
+        guard blocks.count > 1 else { return nil }
+        let strokes = Array(zip(line, line.dropFirst()))
+        var owner: [SheetCell: Int] = [:]
+        for (i, block) in blocks.enumerated() { block.forEach { owner[$0] = i } }
+
+        // 每两块之间，线有没有穿过去。来回穿了两次的等于没穿
+        var between: [Int: [Int: Bool]] = [:], crossings = 0
+        func compare(_ p: SheetCell, _ q: SheetCell) {
+            guard let i = owner[p], let j = owner[q], i != j else { return }
+            let from = (x: Double(p.col) + 0.5, y: Double(p.row) + 0.5), to = (x: Double(q.col) + 0.5, y: Double(q.row) + 0.5)
+            let crossed = strokes.filter { crosses($0, $1, from, to) }.count % 2 == 1
+            if crossed { crossings += 1 }
+            if crossed || between[i]?[j] == nil {
+                between[i, default: [:]][j] = crossed
+                between[j, default: [:]][i] = crossed
+            }
+        }
+        // 只比隔着缝正对着的两格，和斜着挨上的两格：中间没有别的格子，划在零件里面的线碰不到
+        let byRow = owner.keys.sorted { ($0.row, $0.col) < ($1.row, $1.col) }
+        let byCol = owner.keys.sorted { ($0.col, $0.row) < ($1.col, $1.row) }
+        for (p, q) in zip(byRow, byRow.dropFirst()) where p.row == q.row { compare(p, q) }
+        for (p, q) in zip(byCol, byCol.dropFirst()) where p.col == q.col { compare(p, q) }
+        for p in byRow { p.corners.filter { $0.row > p.row }.forEach { compare(p, $0) } }
+
+        // 线穿过去的两块分在两边，没穿过去的在同一边
+        var side = [0: false], reached = [0]
+        while true {
+            while let i = reached.popLast() {
+                for (j, crossed) in between[i] ?? [:] where side[j] == nil {
+                    side[j] = side[i] != crossed
+                    reached.append(j)
+                }
+            }
+            // 跟谁都没正对着的，拿离得最近的两格比
+            let near = byRow.filter { side[owner[$0]!] != nil }, far = byRow.filter { side[owner[$0]!] == nil }
+            var closest: (p: SheetCell, q: SheetCell)?, gap = Double.infinity
+            for p in near {
+                for q in far where hypot(Double(p.row - q.row), Double(p.col - q.col)) < gap {
+                    (closest, gap) = ((p, q), hypot(Double(p.row - q.row), Double(p.col - q.col)))
+                }
+            }
+            guard let closest else { break }
+            compare(closest.p, closest.q)
+            reached = [owner[closest.p]!]
+        }
+        guard crossings > 0 else { return nil }
+
+        func joined(_ picked: [Int]) -> Set<SheetCell> { picked.reduce(into: []) { $0.formUnion(blocks[$1]) } }
+        let settled = between.allSatisfy { i, others in others.allSatisfy { (side[i] != side[$0]) == $1 } }
+        if settled {
+            let sides = [true, false].map { which in joined(blocks.indices.filter { side[$0] == which }) }
+            return (sides.sorted { $0.count > $1.count }, crossings)
+        }
+        // 只划开了几块中的一段，说不清谁跟谁在一边：碰到的一块一份，没碰到的跟着最大的那份
+        let touched = blocks.indices.filter { between[$0]?.values.contains(true) == true }
+        var found = touched.map { blocks[$0] }
+        found[0].formUnion(joined(blocks.indices.filter { !touched.contains($0) }))
+        return (found, crossings)
     }
 
     private struct Link: Hashable {
@@ -259,6 +326,8 @@ enum PartsCellEdit {
     }
 
     /// 连在一起的算一块，从大到小
+    static func pieces(of cells: Set<SheetCell>) -> [Set<SheetCell>] { pieces(of: cells, cut: []) }
+
     private static func pieces(of cells: Set<SheetCell>, cut: Set<Link> = [], diagonal: Bool = false) -> [Set<SheetCell>] {
         var left = cells, found: [Set<SheetCell>] = []
         while let start = left.popFirst() {

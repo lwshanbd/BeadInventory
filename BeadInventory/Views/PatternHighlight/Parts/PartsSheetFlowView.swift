@@ -392,6 +392,7 @@ struct PartsSheetFlowView: View {
                                     persist()
                                     path = steps([.list, .cellSize, .baseColor, .review, .board])
                                 },
+                                zones: alignsSheet ? appliedBlocks : [:],
                                 onRegridPart: { id in
                                     persist()
                                     regridTarget = id

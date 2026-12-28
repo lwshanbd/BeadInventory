@@ -141,6 +141,10 @@ struct PartsListStepView: View {
     @State private var painted: Set<SheetCell> = []
     /// 这一笔是去掉格子。按落笔的那一格定：落在零件上就是去掉，落在外面就是补上
     @State private var erasing = false
+    /// 开始编辑格子时零件占的格子。那时就不是连成一块的，记成空的
+    @State private var wholeBefore: Set<SheetCell> = []
+    /// 开始编辑格子时能撤销几步。撤得比这还多，就是退回到编辑之前了
+    @State private var stepsBefore = 0
     /// 刚才那条线没把零件分开
     @State private var cutMissed = false
     /// 可能认错的地方，查看过的不再列
@@ -187,7 +191,8 @@ struct PartsListStepView: View {
                 onSourceLoaded()
             }
             if pages.count > 1 {
-                PartsPagePicker(count: pages.count, selection: $page)
+                // 格子改到一半不能翻走：擦断的零件要点「完成」才会分开
+                PartsPagePicker(count: pages.count, selection: $page).disabled(editingCells)
             }
             if !editingCells { spotsBar }
             // 横着的屏（Duo 横放、iPad 横屏、iPhone 横屏）上下叠放时，图一摆缩略图就被挤没了，
@@ -1230,6 +1235,7 @@ struct PartsListStepView: View {
         selectionHandled = false
         selection.formIntersection(last.map(\.id))
         if editingCells, editing == nil { tool = .pan }
+        if editingCells, history.count < stepsBefore { rememberWhole() }
         cutMissed = false
         onPersist()
     }
@@ -1305,11 +1311,19 @@ struct PartsListStepView: View {
         guard let part = editing else { return }
         boxed = nil
         cutMissed = false
+        rememberWhole()
         tool = kind
         focus(on: part.bounds, in: canvasSize)
     }
 
+    private func rememberWhole() {
+        let cells = Set(editing.flatMap { shape(of: $0)?.cells } ?? [])
+        wholeBefore = PartsCellEdit.pieces(of: cells).count == 1 ? cells : []
+        stepsBefore = history.count
+    }
+
     private func endEditing() {
+        if tool == .paint { separateErased() }
         tool = .pan
         stroke = []
         painted = []
@@ -1317,6 +1331,17 @@ struct PartsListStepView: View {
         // 刚才多半放大到了某几格，回来要看得到整个零件
         if let part = editing { focus(on: part.bounds, in: canvasSize) }
         onPersist()
+    }
+
+    /// 擦掉中间连着的格子，两边就是两个零件了，不用再去点一次「拆分」。
+    /// 开始编辑时就是断开的，整个都不动，多半是用户自己合并的，要分开就用「拆分」。
+    /// 新补上的格子没挨着零件也不拆：用户说了是这个零件的。漏擦的一两格也留在原来的零件里。
+    private func separateErased() {
+        guard let part = editing, let shape = shape(of: part), let zone = shape.zone else { return }
+        let pieces = PartsCellEdit.pieces(of: Set(shape.cells)).filter { $0.count > 2 && !$0.isDisjoint(with: wholeBefore) }
+        guard pieces.count > 1 else { return }
+        remember()
+        for piece in pieces.dropFirst() { reshape(newPart(from: part), to: piece, in: zone, place: shape.grid) }
     }
 
     private var cellEditBar: some View {

@@ -88,6 +88,9 @@ final class PartsCellEditTests: XCTestCase {
         // 只划到一半、划在零件外面，都不算
         XCTAssertNil(PartsCellEdit.split(whole, along: [at(-2, 1.92), at(0.3, 1.92)], ownGrid: grid))
         XCTAssertNil(PartsCellEdit.split(whole, along: [at(5, 1), at(6, 9)], ownGrid: grid))
+        // 划在本来就有的缝里，两边分开。没贯穿整道缝、蹭到零件的边也算
+        let gap = try XCTUnwrap(PartsCellEdit.split(whole, along: [at(0.4, 7), at(1.4, 7.1)], ownGrid: grid))
+        XCTAssertEqual(gap, [whole.filter { $0.col < 6 }, whole.filter { $0.col >= 6 }])
     }
 
     /// 核对过的颜色跟着格子走，只有新添的格子现判。旁边零件少了最左边一列，外框缩小，剩下的颜色不能错位。

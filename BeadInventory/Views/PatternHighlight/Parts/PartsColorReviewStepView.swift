@@ -36,6 +36,8 @@ struct PartsColorReviewStepView: View {
     /// 有没有「任意色」这一档。单图纸模式没有（理由见 `PartsBaseColorStepView.showsAnyColor`），
     /// 那一档的按钮也就不该出现 —— 点了会在图纸上留下一种它根本不该有的格子。
     var allowsAnyColor: Bool = true
+    /// 分区对齐模式的几个区，按第几张图纸分。别的模式是空的
+    var zones: [Int: [PartsGridBlock]] = [:]
     /// 主按钮怎么说。多零件的下一步是摆拼豆板，单图纸的下一步是照着高亮拼。
     var finishTitle: (Int) -> Text = { Text("去摆拼豆板 · 一共 \($0) 颗") }
     var finishIcon: String = "square.grid.3x3"
@@ -1257,7 +1259,10 @@ struct PartsColorReviewStepView: View {
     /// 空格数量比任何一个色号都大（零件轮廓外面、矩形四角、中间镂空全是空），
     /// 按颗数排会把真正要核对的色号全挤到后面去，所以钉在末尾。
     ///
-    /// 但它必须在：图纸底色各不相同，底色判错时一整片本该是豆子的格子会被判成空，
+    /// 分区对齐模式切零件时已经定了哪几格是空白，用户在清单里也看过，这里不再列（见 `settledBlanks(of:)`）。
+    /// 那边的「空」剩下的是：算豆子却没量到颜色的，和在这一屏整类改成空的。
+    ///
+    /// 别的模式里它必须在：图纸底色各不相同，底色判错时一整片本该是豆子的格子会被判成空，
     /// 而空格不进任何色号组 —— 列表里没有这一项的话，那些格子在这一屏根本点不到，
     /// 用户除了退出去重来没有第二条路。
     private var groups: [Group] {
@@ -1265,10 +1270,11 @@ struct PartsColorReviewStepView: View {
         for part in parts {
             // 删掉的格子不进任何一组（见 `BeadPart.deletedCells`）。绝大多数零件一格都没删过，
             // 走快路 —— 这里每次 body 求值都要把几万格数一遍。
-            let hasDeleted = part.deletedCells?.isEmpty == false
+            let hasDeleted = part.deletedCells?.isEmpty == false, blanks = settledBlanks(of: part)
             for (r, row) in part.cells.enumerated() {
                 for (c, cell) in row.enumerated() {
                     if hasDeleted, part.isDeleted(row: r, col: c) { continue }
+                    if cell == .empty, Self.isSettled(blanks, r, c) { continue }
                     let key = groupKey(cell)
                     counts[key, default: (cell, 0)].count += 1
                 }
@@ -1279,6 +1285,16 @@ struct PartsColorReviewStepView: View {
             .sorted { BeadColorTally.precedes((key: $0.key, count: $0.count),
                                               (key: $1.key, count: $1.count)) }
         return beads + all.filter { $0.fill == .empty }
+    }
+
+    /// 不在任何区里的零件，格子是判色前才自动认的，用户还没看过，空白照旧列出来
+    private func settledBlanks(of part: BeadPart) -> [[Bool]]? {
+        zones[part.pageIndex]?.contains { $0.contains(part) } == true ? part.settledBlanks : nil
+    }
+
+    private static func isSettled(_ blanks: [[Bool]]?, _ row: Int, _ col: Int) -> Bool {
+        guard let blanks, row < blanks.count, col < blanks[row].count else { return false }
+        return blanks[row][col]
     }
 
     /// 一共要放多少颗豆子（空格不算）。复制过的零件按份数乘：
@@ -1559,9 +1575,11 @@ struct PartsColorReviewStepView: View {
         for (p, part) in parts.enumerated() {
             // 只有「空」那一组里会有删掉的格子（删掉的格子一定是空的）
             let skipDeleted = fill == .empty && part.deletedCells?.isEmpty == false
+            let blanks = fill == .empty ? settledBlanks(of: part) : nil
             for r in 0..<part.rows where r < part.cells.count {
                 for c in 0..<part.cols where c < part.cells[r].count {
                     if skipDeleted, part.isDeleted(row: r, col: c) { continue }
+                    if Self.isSettled(blanks, r, c) { continue }
                     if groupKey(part.cells[r][c]) == key {
                         result.append(CellRef(part: p, row: r, col: c))
                     }
