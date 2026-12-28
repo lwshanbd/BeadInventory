@@ -1,0 +1,23 @@
+{
+  "cli_version": "0.7.7",
+  "checkpoint_id": "b07d0938c23e",
+  "strategy": "manual-commit",
+  "branch": "fix/split-gap-and-blanks",
+  "checkpoints_count": 4,
+  "files_touched": null,
+  "sessions": [
+    {
+      "metadata": "/b0/7d0938c23e/0/metadata.json",
+      "transcript": "/b0/7d0938c23e/0/full.jsonl",
+      "content_hash": "/b0/7d0938c23e/0/content_hash.txt",
+      "prompt": "/b0/7d0938c23e/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 1996,
+    "cache_creation_tokens": 5617590,
+    "cache_read_tokens": 421478193,
+    "output_tokens": 1535840,
+    "api_call_count": 934
+  }
+}
