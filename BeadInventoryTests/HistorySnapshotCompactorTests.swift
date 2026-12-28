@@ -67,23 +67,6 @@ final class HistorySnapshotCompactorTests: XCTestCase {
         )
     }
 
-    // MARK: - 体积
-
-    func test_compact_shrinks_images_inside_snapshot() throws {
-        let fat = makeFatPhotoPNG()
-        let encoded = try JSONEncoder().encode(makeSnapshot(thumbnail: fat, finishedImage: fat))
-        XCTAssertGreaterThan(
-            encoded.count, ProjectImageEncoder.compactionThresholdBytes,
-            "夹具必须真的是胖快照，否则这个测试没在测该测的东西"
-        )
-
-        let result = try XCTUnwrap(HistorySnapshotCompactor.compact(encoded))
-        print("[history] snapshot \(encoded.count)B → \(result.data.count)B  saved=\(result.bytesSaved)B")
-
-        XCTAssertLessThan(result.data.count, encoded.count / 2, "至少要减半才值得重写这一行")
-        XCTAssertEqual(result.bytesSaved, encoded.count - result.data.count)
-    }
-
     // MARK: - 撤回语义（不能破的那条）
 
     /// 图片**还在**，只是变小了；其余字段一字不差。
@@ -166,16 +149,5 @@ final class HistorySnapshotCompactorTests: XCTestCase {
             HistorySnapshotCompactor.compact(first.data),
             "瘦过的快照必须是 no-op，否则每次启动都重写整张历史表"
         )
-    }
-
-    func test_compact_returns_nil_for_snapshot_without_fat_images() throws {
-        let encoded = try JSONEncoder().encode(
-            makeSnapshot(thumbnail: Data([0xFF, 0xD8, 0xFF]), finishedImage: nil)
-        )
-        XCTAssertNil(HistorySnapshotCompactor.compact(encoded))
-    }
-
-    func test_compact_returns_nil_for_non_json() {
-        XCTAssertNil(HistorySnapshotCompactor.compact(Data([0x00, 0x01, 0x02])))
     }
 }

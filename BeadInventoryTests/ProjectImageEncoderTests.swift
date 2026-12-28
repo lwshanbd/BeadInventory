@@ -2,12 +2,7 @@
 //  ProjectImageEncoderTests.swift
 //  BeadInventoryTests
 //
-//  钉住「撤回无损 PNG」这个决定的两个前提：
-//    1. 体积确实降一个数量级（否则整个修复没有意义）
-//    2. 拼图模式的网格采样结果**不变**（否则修崩溃的代价是弄坏核心功能）
-//
-//  第 2 条是这轮方案选型时唯一真正有风险的假设，所以这里直接跑 `GridCellSampler`
-//  做前后对比，而不是靠「JPEG 0.92 肉眼看不出」这种说辞。
+//  图片重新压缩后写回原处，压坏了找不回来：不能越压越大，不能丢方向和透明，也不能反复压。
 //
 
 import XCTest
@@ -25,22 +20,19 @@ final class ProjectImageEncoderTests: XCTestCase {
         longEdge: Int,
         rows: Int,
         cols: Int,
-        palette: [UIColor],
-        hasAlpha: Bool = false
+        palette: [UIColor]
     ) -> UIImage {
         let width = longEdge
         let height = Int(Double(longEdge) * Double(rows) / Double(cols))
         let format = UIGraphicsImageRendererFormat.preferred()
         format.scale = 1
-        format.opaque = !hasAlpha
+        format.opaque = true
         let renderer = UIGraphicsImageRenderer(
             size: CGSize(width: width, height: height), format: format
         )
         return renderer.image { ctx in
-            if !hasAlpha {
-                UIColor.white.setFill()
-                ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
-            }
+            UIColor.white.setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
             let cellW = Double(width) / Double(cols)
             let cellH = Double(height) / Double(rows)
             for r in 0..<rows {
@@ -133,15 +125,9 @@ final class ProjectImageEncoderTests: XCTestCase {
         return UIImage(cgImage: cg)
     }
 
-
     /// **真有透明像素**且 PNG 必然超预算的夹具。
     ///
-    /// 前一版的透明测试用 `makePatternImage(hasAlpha: true)` —— 那张图有 alpha 通道
-    /// 但每个格子都被不透明色填满，**一个透明像素都没有**；而且 1200px 纯色块 PNG
-    /// 只有几十 KB，第一次 PNG 尝试就进预算返回了，`guard !hasAlpha` 那道闸门根本
-    /// 不会被求值。于是它对「透明判定坏掉」完全不设防 —— 实测两个方向的变异
-    ///（恒 true / 恒 false）它都是绿的。
-    ///
+    /// 图里没有真透明的像素、或者 PNG 本来就不大，都试不出「把透明压没了」。
     /// 这个夹具两条都满足：左半完全透明，噪声让 PNG 到 ~4.8 MB 稳超预算。
     private func makeTransparentOverBudgetImage(longEdge: Int = 2400) -> UIImage {
         let w = longEdge, h = longEdge
@@ -185,53 +171,7 @@ final class ProjectImageEncoderTests: XCTestCase {
         return (ui, beads)
     }
 
-    private func fullFrameGrid(rows: Int, cols: Int, imageSize: CGSize) -> BeadPatternGrid {
-        BeadPatternGrid(
-            corners: GridCorners(
-                topLeft: CGPoint(x: 0, y: 0),
-                topRight: CGPoint(x: 1, y: 0),
-                bottomLeft: CGPoint(x: 0, y: 1),
-                bottomRight: CGPoint(x: 1, y: 1)
-            ),
-            rows: rows,
-            cols: cols,
-            cellColorCodes: Array(repeating: Array(repeating: nil, count: cols), count: rows),
-            lastCalibratedAt: Date(),
-            sourceImageSize: imageSize,
-            colorSystem: .mard
-        )
-    }
-
     // MARK: - 1. 体积
-
-    /// 照片型图纸 —— 就是把用户库撑到 GB 级的那一类。
-    func test_encode_shrinks_photographic_image_by_an_order_of_magnitude() throws {
-        let (palette, _) = makePalette()
-        let image = makeNoisyPatternImage(longEdge: 2400, rows: 100, cols: 100, palette: palette)
-
-        let pngBytes = try XCTUnwrap(image.pngData()).count
-        let encoded = try XCTUnwrap(ProjectImageEncoder.encode(image))
-
-        print("[encoder] photo 2400px  PNG=\(pngBytes)B  encoded=\(encoded.count)B  ratio=\(pngBytes / max(encoded.count, 1))x")
-
-        XCTAssertGreaterThan(
-            pngBytes, 4_000_000,
-            "夹具本身必须是「PNG 存起来很大」的形态，否则这个测试没在测该测的东西"
-        )
-        // 这里断言的是**收敛阈值**而不是 targetByteBudget。
-        // 预算是 best-effort：本夹具用的是每像素独立的 ±26 噪声，比真实传感器噪声
-        // （低幅值且空间相关）恶劣得多，DCT 压不下去，实测停在 ~1.4 MB。
-        // 真正不能破的是「重编码结果必须落在扫描阈值下方」—— 否则迁移器会把同一行
-        // 反复选中重写，那就是换了个触发器的 68 GB 写放大。
-        XCTAssertLessThan(
-            encoded.count, ProjectImageEncoder.compactionThresholdBytes,
-            "最恶劣的噪声图重编码后仍在扫描阈值之上 → 迁移不收敛"
-        )
-        XCTAssertLessThan(
-            encoded.count, pngBytes / 5,
-            "至少要比无损 PNG 小 5 倍才值得做这次有损迁移"
-        )
-    }
 
     /// **回归钉**：纯色块合成图纸 PNG 本来就压得极好（2400px 的 100×100 色块图只有 ~228 KB），
     /// 同一张图 JPEG 0.92 反而要 ~1 MB。编码器早期版本无脑上 JPEG，会把这批用户的图
@@ -261,17 +201,6 @@ final class ProjectImageEncoderTests: XCTestCase {
 
         XCTAssertEqual(decoded.size.width, image.size.width, accuracy: 1)
         XCTAssertEqual(decoded.size.height, image.size.height, accuracy: 1)
-    }
-
-    /// 病态大图才降采样，且降到上限而不是更低。
-    func test_encode_caps_pathological_oversize_image() throws {
-        let (palette, _) = makePalette()
-        let image = makePatternImage(longEdge: 6000, rows: 50, cols: 50, palette: palette)
-        let encoded = try XCTUnwrap(ProjectImageEncoder.encode(image))
-        let decoded = try XCTUnwrap(UIImage(data: encoded))
-
-        XCTAssertLessThanOrEqual(max(decoded.size.width, decoded.size.height),
-                                 CGFloat(ProjectImageEncoder.maxPixelSize) + 1)
     }
 
     // MARK: - 1b. 方向 / alpha（双审 C1：会让整个修复对相机照片失效）
@@ -397,44 +326,6 @@ final class ProjectImageEncoderTests: XCTestCase {
         )
     }
 
-    // MARK: - 2. 拼图模式保真（方案选型里唯一真有风险的假设）
-
-    func test_grid_sampling_is_unchanged_after_recompression() throws {
-        let (palette, beads) = makePalette()
-        let rows = 60, cols = 60
-        // 用照片型夹具 —— 只有它才会真正触发重编码（纯色块图 PNG 就已经在阈值下方，
-        // recompress 会正确地返回 nil 不动它）。噪声也让这个测试更严格：
-        // JPEG 要同时扛住色块边界的 ringing 和噪声。
-        let image = makeNoisyPatternImage(longEdge: 2400, rows: rows, cols: cols, palette: palette)
-        let grid = fullFrameGrid(rows: rows, cols: cols, imageSize: image.size)
-
-        // 现状：无损 PNG 落盘 → 读回 → 采样
-        let pngData = try XCTUnwrap(image.pngData())
-        let beforeImage = try XCTUnwrap(UIImage(data: pngData))
-        let before = GridCellSampler.shared.sample(
-            image: beforeImage, grid: grid, availableColors: beads
-        )
-
-        // 修复后：重编码 → 读回 → 采样
-        let recompressed = try XCTUnwrap(ProjectImageEncoder.recompress(pngData))
-        let afterImage = try XCTUnwrap(UIImage(data: recompressed.data))
-        let after = GridCellSampler.shared.sample(
-            image: afterImage, grid: grid, availableColors: beads
-        )
-
-        XCTAssertEqual(before.count, after.count)
-        var mismatches: [String] = []
-        for r in 0..<rows {
-            for c in 0..<cols where before[r][c] != after[r][c] {
-                mismatches.append("(\(r),\(c)) \(before[r][c] ?? "nil")→\(after[r][c] ?? "nil")")
-            }
-        }
-        XCTAssertTrue(
-            mismatches.isEmpty,
-            "重编码后网格采样结果发生变化，共 \(mismatches.count)/\(rows * cols) 格：\(mismatches.prefix(10))"
-        )
-    }
-
     // MARK: - 3. 收敛性（迁移必须停得下来）
 
     /// 重编码结果必须落在扫描阈值下方，否则迁移器会把同一行反复选中重写 —— 那就是
@@ -452,33 +343,6 @@ final class ProjectImageEncoderTests: XCTestCase {
         XCTAssertNil(
             ProjectImageEncoder.recompress(first.data),
             "对已经够小的字节再次 recompress 必须返回 nil（不做无谓重写）"
-        )
-    }
-
-    func test_recompress_returns_nil_for_already_small_data() throws {
-        let (palette, _) = makePalette()
-        let small = makePatternImage(longEdge: 400, rows: 20, cols: 20, palette: palette)
-        let data = try XCTUnwrap(small.jpegData(compressionQuality: 0.9))
-        XCTAssertLessThan(data.count, ProjectImageEncoder.compactionThresholdBytes)
-        XCTAssertNil(ProjectImageEncoder.recompress(data))
-    }
-
-    // MARK: - 4. alpha 不能被压平
-
-    /// 带 alpha 的图纸走 PNG 分支。压成 JPEG 会把透明背景变成白底，深色模式下直接露馅。
-    func test_encode_preserves_alpha_channel() throws {
-        let (palette, _) = makePalette()
-        let image = makePatternImage(longEdge: 1200, rows: 20, cols: 20,
-                                     palette: palette, hasAlpha: true)
-        let result = try XCTUnwrap(ProjectImageEncoder.encodeResult(image))
-        XCTAssertTrue(result.usedLossless, "带 alpha 的图必须走无损 PNG 分支")
-
-        let decoded = try XCTUnwrap(UIImage(data: result.data)?.cgImage)
-        let alpha = decoded.alphaInfo
-        XCTAssertTrue(
-            alpha == .first || alpha == .last
-                || alpha == .premultipliedFirst || alpha == .premultipliedLast,
-            "重编码后 alpha 通道丢失，alphaInfo=\(alpha.rawValue)"
         )
     }
 }

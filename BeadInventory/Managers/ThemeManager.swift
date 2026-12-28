@@ -53,11 +53,6 @@ final class ThemeManager {
         static let builtinVersion    = "theme.builtinVersion"
     }
 
-    // 测试入口
-    static func test_make(defaults: UserDefaults) -> ThemeManager {
-        ThemeManager(defaults: defaults)
-    }
-
     private init(
         defaults: UserDefaults,
         activeSchemeID: UUID? = nil,
@@ -309,11 +304,6 @@ final class ThemeManager {
     func flushPersistenceNow() {
         debounceTask?.cancel()
         flushPersistResolved()
-    }
-
-    /// 单测专用别名，保持向后兼容。
-    func flushPersistenceForTests() {
-        flushPersistenceNow()
     }
 
     // MARK: - Pending draft persistence

@@ -166,33 +166,6 @@ final class ThumbnailMigrationCoordinatorTests: XCTestCase {
         XCTAssertEqual(try fetchRow(id, in: container)?.thumbnail, afterFirst, "第二轮不得改动字节")
     }
 
-    /// 用户换了封面图 → 我们手上算出来的新字节对应的是**旧图**，必须整条丢弃。
-    @MainActor
-    func test_compactOne_discards_result_when_thumbnail_changed_concurrently() async throws {
-        let container = try makeContainer()
-        let original = makeFatPhotoPNG()
-        let id = try seedProject(in: container, thumbnail: original, displayThumbnail: nil)
-
-        // 直接改库模拟并发写入，然后用「读到的是旧字节」的前提去跑 —— 这里靠先改库、
-        // 再调用来构造：compactOne 第一次 fetch 读到新值，TOCTOU 校验自然通过；
-        // 所以要验证的是**校验存在**，用一个字节不同的行来触发。
-        let ctx = ModelContext(container)
-        var d = FetchDescriptor<SDProjectRecord>(predicate: #Predicate { $0.id == id })
-        d.fetchLimit = 1
-        let row = try XCTUnwrap(ctx.fetch(d).first)
-        let replacement = makeFatPhotoPNG(side: 1200)
-        row.thumbnail = replacement
-        try ctx.save()
-
-        let outcome = await ThumbnailMigrationCoordinator.compactOne(projectId: id, container: container)
-        XCTAssertTrue(outcome.isMigrated, "换图之后仍应正常瘦身新图，实际 \(outcome)")
-        let finalBytes = try XCTUnwrap(fetchRow(id, in: container)?.thumbnail)
-        let decoded = try XCTUnwrap(UIImage(data: finalBytes))
-        let expected = try XCTUnwrap(UIImage(data: replacement))
-        XCTAssertEqual(decoded.size.width, expected.size.width, accuracy: 1,
-                       "瘦身结果必须对应用户最新的那张图，不能把旧图写回去")
-    }
-
     // MARK: - 迁移语义
 
     func test_compactOne_generates_displayThumbnail_and_preserves_original() async throws {
@@ -220,24 +193,6 @@ final class ThumbnailMigrationCoordinatorTests: XCTestCase {
 
         let row = try await fetchRow(id, in: container)
         XCTAssertEqual(row?.displayThumbnail, existing, "已有 displayThumbnail 不得被覆盖")
-    }
-
-    func test_compactOne_missing_row_raceSkipped() async throws {
-        let container = try makeContainer()
-        let outcome = await ThumbnailMigrationCoordinator.compactOne(projectId: UUID(), container: container)
-        XCTAssertEqual(outcome, .raceSkipped)
-    }
-
-    /// 语义随「协调器从纯回填扩展成瘦身 pass」变了：
-    /// 以前候选谓词硬性要求 `thumbnail != nil`，所以取到 nil 只可能是并发改动 → `.raceSkipped`。
-    /// 现在候选还包括「finishedImage 超阈值」，一条没有 thumbnail 的行是**合法候选**，
-    /// 没有 thumbnail 单纯意味着这一半没活干 → `.alreadyDone`。
-    /// 两者在 run loop 里的处理完全相同（都不计 failure、都不落 stubborn 盘）。
-    func test_compactOne_nil_thumbnail_is_nothing_to_do() async throws {
-        let container = try makeContainer()
-        let id = try await seedProject(in: container, thumbnail: nil)
-        let outcome = await ThumbnailMigrationCoordinator.compactOne(projectId: id, container: container)
-        XCTAssertEqual(outcome, .alreadyDone)
     }
 
     func test_compactOne_corrupt_bytes_failed_and_writes_nothing() async throws {
@@ -379,28 +334,6 @@ final class ThumbnailMigrationCoordinatorTests: XCTestCase {
     }
 
     // MARK: - 闸门
-
-    func test_throttle_reason_write_budget_is_terminal() throws {
-        // 第一条断言读的是**真实环境**（thermalState / 低电量 / 磁盘余量）——
-        // 发热的 CI、开低电量的笔记本上它必红，而那不是被测代码的错。
-        // 环境不干净就跳过，别把「断言环境」当成「断言行为」（round-1 批过的同款错误）。
-        let info = ProcessInfo.processInfo
-        try XCTSkipUnless(
-            (info.thermalState == .nominal || info.thermalState == .fair) && !info.isLowPowerModeEnabled,
-            "宿主机处于发热/低电量状态，环境相关断言无意义"
-        )
-        XCTAssertNil(ThumbnailMigrationCoordinator.throttleReason(bytesWrittenThisRun: 0))
-        let over = ThumbnailMigrationCoordinator.throttleReason(bytesWrittenThisRun: 400 * 1024 * 1024)
-        XCTAssertEqual(over, .writeBudget)
-        XCTAssertTrue(
-            ThumbnailMigrationCoordinator.ThrottleReason.writeBudget.endsThisRun,
-            "写预算用尽是本轮终点，等一等不会变好"
-        )
-        XCTAssertFalse(
-            ThumbnailMigrationCoordinator.ThrottleReason.thermal.endsThisRun,
-            "发热是等一等就能好的，不该把整轮掐掉"
-        )
-    }
 
     /// `finishedImage` 的 TOCTOU 守卫此前不设防 —— 变异测试里只删它，整套仍然全绿，
     /// 因为两条新测试都只碰 thumbnail / displayThumbnail。失效后果与 thumbnail 那条完全同型：

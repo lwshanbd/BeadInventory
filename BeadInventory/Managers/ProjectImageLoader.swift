@@ -131,8 +131,6 @@ actor ProjectImageLoader {
     /// 返回 UIImage 而不是 Data：省掉一次 JPEG encode/decode 往返，也让「原图字节」
     /// 不会流出这个 actor（调用方拿不到就不可能不小心把它存起来）。
     func downsampledRawThumbnail(for projectId: UUID) -> UIImage? {
-        enter()
-        defer { leave() }
         guard let raw = fetchColumn(projectId: projectId, keyPath: \.thumbnail, event: "raw_thumbnail_fallback") else {
             return nil
         }
@@ -152,8 +150,6 @@ actor ProjectImageLoader {
         for projectId: UUID,
         maxPixelSize: Int
     ) -> (bytesFound: Bool, image: UIImage?) {
-        enter()
-        defer { leave() }
         guard let data = fetchColumn(projectId: projectId, keyPath: \.finishedImage, event: "finished_image_thumbnail") else {
             return (false, nil)
         }
@@ -266,27 +262,6 @@ actor ProjectImageLoader {
             throw LoadError.fetchFailed(projectId: projectId, underlying: "\(error)")
         }
     }
-
-    // MARK: - 测试探针
-
-    /// 供 `ProjectImageLoaderTests` 钉住「取图不在主线程」这条不变量。
-    /// 一旦有人把本类改回 `@MainActor`（或把 fetch 挪回 `InventoryManager`），测试会红。
-    func isCurrentlyOnMainThreadForTesting() -> Bool { Thread.isMainThread }
-
-    /// 观测到的最大并发数。
-    ///
-    /// 窗口盖的是**两条降级方法**（`downsampledRawThumbnail` / `downsampledFinishedImage`），
-    /// 不是全部六个公开方法 —— 纯 fetch 方法是同步 actor 方法，隔离下并发数结构上
-    /// 不可能大于 1，包了也是自证命题；真正有内存代价、也真正可能被未来某次
-    /// 「加个 await」破坏的，是「读原图 + 降级」这两段。
-    private(set) var peakConcurrencyForTesting = 0
-    private var inFlight = 0
-
-    private func enter() {
-        inFlight += 1
-        if inFlight > peakConcurrencyForTesting { peakConcurrencyForTesting = inFlight }
-    }
-    private func leave() { inFlight -= 1 }
 
     // MARK: - 内部
 

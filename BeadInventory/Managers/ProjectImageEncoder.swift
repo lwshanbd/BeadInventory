@@ -175,8 +175,8 @@ enum ProjectImageEncoder {
         // 这条路径要解一张全分辨率位图（3072×2304×4 ≈ 28 MB）并试多种编码，中间产物
         // （CGImage / UIImage / 每次 encode 出来的 Data）全是 autorelease 的。
         // 迁移器是在一个长跑的 async 循环里逐条调用它，Swift 并发的隐式 pool 不会在
-        // 循环中间排空 —— 实测 24 条连续瘦身，进程 footprint 涨了 **935 MB**
-        // （StoreCompactionIntegrationTests 抓到的）。真机上这就是 jetsam：
+        // 循环中间排空 —— 实测 24 条连续瘦身，进程 footprint 涨了 **935 MB**。
+        // 真机上这就是 jetsam：
         // 修崩溃的迁移器自己把 App 干掉，与 round-10 那次「修 jetsam 的协调器自己撞 jetsam」
         // 是同一个形状。
         //

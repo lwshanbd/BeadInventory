@@ -270,8 +270,7 @@ final class ThumbnailMigrationCoordinator {
 
     // 注：`run()` 仍是 private，只能经 `start()` 触达，而没有测试调 `start()` ——
     // 也就是说 run loop 的终止条件（`excluded.insert`）目前仍**没有**测试覆盖，
-    // 变异测试证实删掉它不会让任何测试变红。`StoreCompactionIntegrationTests` 是在
-    // 测试体里重新实现了一遍循环，验证的是测试作者写的循环而不是这一个。
+    // 变异测试证实删掉它不会让任何测试变红。
     //
     // 正确的修法是把项目阶段抽成 `nonisolated static func runProjectPhase(...)` 并返回一个统计结构体
     // 让集成测试直接调发布代码。本轮没做 —— 抽取涉及七个计数器和两处 labeled break，
@@ -315,7 +314,7 @@ final class ThumbnailMigrationCoordinator {
         // **候选发现走 raw SQLite，不走 SwiftData 谓词。**
         //
         // 原实现用 `#Predicate { thumbnail != nil && displayThumbnail == nil }` +
-        // `propertiesToFetch = [\.id]`，看起来只取 id —— 实测（InitialLoadMemoryDiagnosticTests）
+        // `propertiesToFetch = [\.id]`，看起来只取 id —— 实测
         // SwiftData 仍会把命中行的 blob 内容 SELECT 进内存（120 条 × 13 MB → +1.26 GB）。
         // 投影只控制生成对象的字段，不控制 SELECT 出来的列。分页 limit=10 只是把
         // 单次峰值压到 ~130 MB，没有消除问题。
