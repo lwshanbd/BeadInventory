@@ -129,6 +129,52 @@ final class PartsSheetGridTests: XCTestCase {
         for (i, part) in zip(drawn, found) { XCTAssertEqual(part.beadMask, Array(repeating: "111", count: i == 65 ? 3 : 2)) }
     }
 
+    /// 有的图纸空白处也印满浅色格线。以前会把空白当成豆子，圈上面一半，连下面没圈的也选上了；黑豆子反而成了底色。
+    /// 第二张是深色底，浅豆子排得很密，圈的边上几乎全是豆子，不能反过来把它们当成空白。
+    func testBlankCellsWithLinesAreNotBeads() {
+        let side = 20.0, black = UIColor(white: 0.12, alpha: 1), format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        // K 黑的，线压在上面看不出来；G 绿的，W 跟白纸一个颜色
+        func cut(_ art: [String], paper: UIColor, ruled: UIColor?, zone rows: Int) -> [[String]?] {
+            let size = CGSize(width: Double(art[0].count) * side, height: Double(art.count) * side)
+            let image = UIGraphicsImageRenderer(size: size, format: format).image { context in
+                paper.setFill()
+                context.fill(CGRect(origin: .zero, size: size))
+                for beads in [false, true] {
+                    for (r, row) in art.enumerated() {
+                        for (c, mark) in row.enumerated() where (mark != ".") == beads {
+                            let rect = CGRect(x: Double(c) * side, y: Double(r) * side, width: side, height: side)
+                            if beads {
+                                (mark == "K" ? black : mark == "G" ? UIColor(red: 0.8, green: 0.89, blue: 0.65, alpha: 1) : .white).setFill()
+                                context.fill(rect)
+                                ("A" as NSString).draw(at: CGPoint(x: rect.minX + 6, y: rect.minY + 4), withAttributes: [
+                                    .font: UIFont.systemFont(ofSize: 10), .foregroundColor: UIColor(white: mark == "K" ? 0.6 : 0.2, alpha: 1)])
+                            }
+                            if let line = beads ? black : ruled {
+                                line.setStroke()
+                                context.cgContext.stroke(rect, width: 1.5)
+                            }
+                        }
+                    }
+                }
+            }
+            let grid = PartsGridCalibration(cellWidth: side / size.width, cellHeight: side / size.height, originX: 0, originY: 0)
+            let zone = CGRect(x: 0, y: 0, width: 1, height: Double(rows) / Double(art.count))
+            return PartsSheetGrid.extract(work: .whole(image), block: PartsGridBlock(rect: zone, calibration: grid),
+                                          within: CGRect(x: 0, y: 0, width: 1, height: 1), page: 0).parts.map(\.beadMask)
+        }
+        let light = ["..............", ".KKKKK..GGGGG.", ".KKKKK..GWWWG.", ".KKKKK..GGGGG.", "..............", "..............",
+                     ".GGGGG..KKKKK.", ".GGGGG..KKKKK.", ".............."]
+        XCTAssertEqual(cut(light, paper: .white, ruled: UIColor(red: 0.8, green: 0.87, blue: 0.9, alpha: 1), zone: 5),
+                       Array(repeating: Array(repeating: "11111", count: 3), count: 2))
+        // 圈得比一格还窄，什么也切不出来，不能崩
+        let sliver = PartsGridBlock(rect: CGRect(x: 0.3, y: 0.1, width: 0.001, height: 0.8), calibration: calibration)
+        XCTAssertTrue(PartsSheetGrid.extract(work: sheet(), block: sliver, within: CGRect(x: 0, y: 0, width: 1, height: 1), page: 0).parts.isEmpty)
+        let dense = ["GGGGGG.GGGGGG", "GGGGGG.GGGGGG", "GGGGGG.GGGGGG", ".............", "GGGGGG.GGGGGG", "GGGGGG.GGGGGG", "GGGGGG.GGGGGG"]
+        XCTAssertEqual(cut(dense, paper: UIColor(red: 0.45, green: 0.22, blue: 0.1, alpha: 1), ruled: nil, zone: 7),
+                       Array(repeating: Array(repeating: "111111", count: 3), count: 4))
+    }
+
     /// 白豆子跟底色差不多，每五格一条红线，还压着水印。红线不能把零件切开，水印不能算豆子。
     /// 红线要够浅才试得出来：深的红线，拿多深的标准都认得。
     func testPaleBeadsSurviveRedLines() {

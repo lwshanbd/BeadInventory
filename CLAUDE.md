@@ -134,6 +134,7 @@ SwiftData  HistoryManager  AIServiceManager
   除了整片量，还要比随便框的小块、单圈一个大零件、几排错开的，这几种最容易量错。
   格线也不一定比豆子暗：灰线图纸上的藏青、蓝、棕曾经整块认不出来。真图纸的线大多偏黑，比着看不出问题，
   `testEveryColorSurvivesGrayLines` 把颜色都画一遍，就是管这个的。
+  空白处也可能印满格线，那时没有线的反而是黑豆子，底色要看区的边上（`testBlankCellsWithLinesAreNotBeads`）。
   自动总有量错、量不出来的时候，所以两种模式都留着「重新选择网格大小」，让用户自己框一格。改流程时不要把它弄丢。
   这个模式跟多零件共用 `PartsSheetFlowView`（`alignsSheet`）和存档那一列，
   用 `BeadPartsSheet.isSheetAligned` 区分。改它的时候不要动多零件模式的步骤。
