@@ -1,0 +1,71 @@
+{
+  "cli_version": "0.7.7",
+  "checkpoint_id": "e185cf6fa9a4",
+  "session_id": "601b5129-0cb3-4228-b676-983ce69aa635",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-28T23:32:49.997743Z",
+  "branch": "feat/classify-legend-only",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "BeadInventory/Localizable.xcstrings",
+    "BeadInventory/Managers/PartsCellClassifier.swift",
+    "BeadInventory/Models/BeadPartsSheet.swift",
+    "BeadInventory/Models/BeadPatternGrid.swift",
+    "BeadInventory/Views/PatternHighlight/Parts/PartsBaseColorStepView.swift",
+    "BeadInventory/Views/PatternHighlight/Parts/PartsSheetFlowView.swift",
+    "BeadInventory/Views/PatternHighlight/Single/SinglePatternFlowView.swift"
+  ],
+  "agent": "Claude Code",
+  "model": "",
+  "turn_id": "34378b2559c8",
+  "token_usage": {
+    "input_tokens": 78,
+    "cache_creation_tokens": 217988,
+    "cache_read_tokens": 8189048,
+    "output_tokens": 28107,
+    "api_call_count": 39
+  },
+  "initial_attribution": {
+    "calculated_at": "2026-12-28T23:32:49.861211Z",
+    "agent_lines": 0,
+    "agent_removed": 0,
+    "human_added": 78,
+    "human_modified": 32,
+    "human_removed": 0,
+    "total_committed": 78,
+    "total_lines_changed": 110,
+    "agent_percentage": 0,
+    "metric_version": 2
+  },
+  "prompt_attributions": [
+    {
+      "checkpoint_number": 1,
+      "user_lines_added": 335,
+      "user_lines_removed": 16,
+      "agent_lines_added": 0,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/skills/ios-simulator-skill/config.json": 9,
+        ".claude/agents/entire-search.md": 25,
+        ".claude/settings.json": 84,
+        ".codex/agents/entire-search.toml": 21,
+        ".codex/hooks.json": 77,
+        "BeadInventory.xcodeproj/xcshareddata/xcodecloud/manifest.json": 9,
+        "BeadInventory/Localizable.xcstrings": 22,
+        "BeadInventory/Managers/PartsCellClassifier.swift": 27,
+        "BeadInventory/Models/BeadPartsSheet.swift": 3,
+        "BeadInventory/Models/BeadPatternGrid.swift": 3,
+        "BeadInventory/Views/PatternHighlight/Parts/PartsBaseColorStepView.swift": 25,
+        "BeadInventory/Views/PatternHighlight/Parts/PartsSheetFlowView.swift": 17,
+        "BeadInventory/Views/PatternHighlight/Single/SinglePatternFlowView.swift": 13
+      },
+      "user_removed_per_file": {
+        "BeadInventory/Localizable.xcstrings": 2,
+        "BeadInventory/Managers/PartsCellClassifier.swift": 8,
+        "BeadInventory/Views/PatternHighlight/Parts/PartsBaseColorStepView.swift": 2,
+        "BeadInventory/Views/PatternHighlight/Parts/PartsSheetFlowView.swift": 3,
+        "BeadInventory/Views/PatternHighlight/Single/SinglePatternFlowView.swift": 1
+      }
+    }
+  ]
+}
