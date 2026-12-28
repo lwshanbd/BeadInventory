@@ -18,11 +18,16 @@
 //
 //  ## 一格算不算豆子
 //
-//  - 颜色跟附近的底色明显不同，四条边里至少三条有格线；或者整格是黑的（黑豆子跟黑描边分不出格线）；
+//  - 颜色跟附近的底色明显不同，四条边里至少三条有格线；
+//  - 深色的格子跟格线颜色差不多时，线压在上面看不出来，只看颜色：黑线图纸上的黑豆子，灰线图纸上的棕色、墨绿；
 //  - 颜色跟底色一样，但四边都有线、里面印着色号字（白纸上的白豆子）。图纸不印色号的，四边有线就算。
 //
+//  **格线不一定比豆子暗。** 深灰线压在蓝豆子上，亮度一样，只是颜色不同；压在藏青豆子上反而更浅。只认暗线的话，
+//  这些颜色会整片消失。所以深色格子认的是「夹在两格中间、跟两边都不一样的一条」。浅色格子上的线一定显得暗，
+//  还是只认暗的，不然插画和水印的边会被当成线。
+//
 //  每个画手的图纸都不一样，**不要拿一张图去调死数值**：格线有黑的、灰的，每五格还常画一条红的；
-//  底色有渐变的、垫着插画的。所以底色跟附近比，格线多深由这张图自己的豆子来定。
+//  底色有渐变的、垫着插画的。所以底色跟附近比，格线多深由这张图自己来定。
 //
 //  - 底色变暗不算「颜色不同」：阴影和灰色水印只是把底色压暗；
 //  - 彩色水印会让底色变色，但那一格里还露着底色，豆子格里没有；
@@ -510,6 +515,17 @@ enum PartsSheetGrid {
         func distance(_ other: Pixel) -> Float {
             ((r - other.r) * (r - other.r) + (g - other.g) * (g - other.g) + (b - other.b) * (b - other.b)).squareRoot()
         }
+        /// 离「从 a 渐变到 b」有多远。两块颜色交界的地方是糊的，糊出来的颜色都在这条渐变上，不算线
+        func distance(from a: Pixel, to b: Pixel) -> Float {
+            let whole = SIMD3(b.r - a.r, b.g - a.g, b.b - a.b), here = SIMD3(r - a.r, g - a.g, self.b - a.b)
+            let off = here - whole * min(1, max(0, (here * whole).sum() / max(1, (whole * whole).sum())))
+            return (off * off).sum().squareRoot()
+        }
+        /// 三个通道各取中位
+        static func median(_ pixels: [Pixel]) -> Pixel {
+            let mid = pixels.count / 2
+            return Pixel(r: pixels.map(\.r).sorted()[mid], g: pixels.map(\.g).sorted()[mid], b: pixels.map(\.b).sorted()[mid])
+        }
         static let table: [Pixel] = (0..<QuantizedRGB.count).map {
             let c = QuantizedRGB.center(of: $0)
             return Pixel(r: Float(c.r), g: Float(c.g), b: Float(c.b))
@@ -526,17 +542,25 @@ enum PartsSheetGrid {
 
     private struct Cell {
         var color = Pixel(r: 0, g: 0, b: 0)
-        /// 左、右、上、下四条边上的线有多亮
-        var edges: [Float] = []
+        /// 左、右、上、下四条边上的线是什么颜色
+        var edges: [Pixel] = []
         /// 同上，只看最暗的那个颜色通道：红色格线不算暗，绿和蓝却很低
         var inks: [Float] = []
+        /// 四条边上夹在两格中间、颜色跟两边都不一样的那条线，没有就是 nil。只有深色格子才看，浅色的整个是空的
+        var lines: [Pixel?] = []
         /// 中间那块像素（量化索引），从暗到亮排好
         var inner: [UInt16] = []
 
-        /// 几条边比格子本身暗
-        var framed: Int { edges.filter { color.sum / 3 - $0 > 18 }.count }
-        /// 里面有没有印字：最暗的那几个像素比格子本身暗得多
-        var hasText: Bool { !inner.isEmpty && Pixel.table[Int(inner[inner.count / 25])].sum < color.sum * 0.77 }
+        /// 线比格子暗这么多才看得出来（三个通道加起来）
+        static let visible: Float = 54
+        /// 几条边上有线：比格子本身暗；深色格子上的，跟两边都不一样也算
+        var framed: Int {
+            edges.indices.filter { color.sum - edges[$0].sum > Self.visible || (!lines.isEmpty && lines[$0] != nil) }.count
+        }
+        /// 里面有没有印深色的字：最暗的那几个像素比格子本身暗得多
+        var hasDarkText: Bool { !inner.isEmpty && Pixel.table[Int(inner[inner.count / 25])].sum < color.sum * 0.77 }
+        /// 里面有没有印浅色的字
+        var hasLightText: Bool { !inner.isEmpty && Pixel.table[Int(inner[inner.count * 24 / 25])].sum > color.sum + 60 }
     }
 
     /// 从图上读一片格子，每格有没有豆子。`area` 里装得下的整格才读。
@@ -558,8 +582,9 @@ enum PartsSheetGrid {
         let rows = Int((Double(area.maxY) - calibration.originY) / ch + slack - r0)
         guard rows > 0, cols > 0, rows * cols < 400_000 else { return nil }
         let origin = CGPoint(x: calibration.originX + c0 * cw, y: calibration.originY + r0 * ch)
-        // 一格 26 像素够看清一像素的格线，再清楚只是更慢
-        guard let bitmap = PartsBitmap.make(from: work, roi: area, maxPixels: max(200_000, min(24_000_000, rows * cols * 676)))
+        // 图纸一格多半二三十像素，按原样读。缩一点点最糟：一像素宽的格线落在两个像素中间，淡掉一半，白豆子就漏了。
+        // 一格超过 32 像素的才缩，再清楚只是更慢
+        guard let bitmap = PartsBitmap.make(from: work, roi: area, maxPixels: max(200_000, min(24_000_000, rows * cols * 1024)))
         else { return nil }
 
         let w = bitmap.width, h = bitmap.height
@@ -577,6 +602,8 @@ enum PartsSheetGrid {
             values.isEmpty ? 0 : values.sorted()[(values.count - 1) * 3 / 4]
         }
 
+        /// 比这还暗的格子，格线不一定比它暗。读过一遍才知道这张图的格线多深
+        var dark: Float = 0
         /// 读一格。`drift` = 这一格实际错开了多少
         func read(_ r: Int, _ c: Int, _ drift: PartsSheetCells.Drift = .init()) -> Cell {
             let x = ox + (Double(c) + drift.x) * px, y = oy + (Double(r) + drift.y) * py
@@ -590,31 +617,45 @@ enum PartsSheetGrid {
             inner.sort { table[Int($0)].sum < table[Int($1)].sum }
             var cell = Cell()
             cell.inner = inner
-            // 亮的那一半取中位：色号字是黑的，占不到一半
-            let bright = inner[(inner.count / 2)...].map { table[Int($0)] }
-            if !bright.isEmpty {
-                let mid = bright.count / 2
-                cell.color = Pixel(r: bright.map(\.r).sorted()[mid], g: bright.map(\.g).sorted()[mid],
-                                   b: bright.map(\.b).sorted()[mid])
+            if !inner.isEmpty {
+                // 亮的那一半取中位：色号字是黑的，占不到一半，压着水印也不怕
+                let mid = inner.count / 2
+                cell.color = Pixel.median(inner[mid...].map { table[Int($0)] })
+                // 深色格子上的字是浅的，会把颜色带亮，反过来取暗的那一半
+                if cell.color.sum < dark, cell.hasLightText { cell.color = Pixel.median(inner[...mid].map { table[Int($0)] }) }
             }
             let alongX = Int(x + 0.25 * px)..<max(Int(x + 0.75 * px), Int(x + 0.25 * px) + 1)
             let alongY = Int(y + 0.25 * py)..<max(Int(y + 0.75 * py), Int(y + 0.25 * py) + 1)
-            /// 一条边：沿着它每走一步，在线的附近找最暗的那一点
-            func edge(_ at: Double, along: Range<Int>, _ sample: (_ across: Int, _ along: Int) -> Pixel) {
+            /// 一条边：沿着它每走一步，在线的附近找最暗的那一点。`beyond` = 线外面那一格从哪取颜色
+            func edge(_ at: Double, beyond: Double, along: Range<Int>, _ sample: (_ across: Int, _ along: Int) -> Pixel) {
                 let near = (Int(at) - reach)...(Int(at) + reach)
                 let line = along.map { step in near.map { sample($0, step) } }
-                cell.edges.append(percentile75(line.map { $0.map { $0.sum / 3 }.min()! }))
+                let darkest = line.map { $0.min { $0.sum < $1.sum }! }.sorted { $0.sum < $1.sum }
+                cell.edges.append(darkest[(darkest.count - 1) * 3 / 4])
                 cell.inks.append(percentile75(line.map { $0.map(\.ink).min()! }))
+                guard cell.color.sum < dark else { return }
+                let other = Pixel.median(along.map { sample(Int(beyond), $0) })
+                let odd = line.map { $0.map { (pixel: $0, off: $0.distance(from: cell.color, to: other)) }.max { $0.off < $1.off }! }
+                    .sorted { $0.off < $1.off }[line.count / 4]
+                cell.lines.append(odd.off > 18 ? odd.pixel : nil)
             }
-            edge(x, along: alongY) { pixel($0, $1) }
-            edge(x + px, along: alongY) { pixel($0, $1) }
-            edge(y, along: alongX) { pixel($1, $0) }
-            edge(y + py, along: alongX) { pixel($1, $0) }
+            edge(x, beyond: x - px / 4, along: alongY) { pixel($0, $1) }
+            edge(x + px, beyond: x + px * 5 / 4, along: alongY) { pixel($0, $1) }
+            edge(y, beyond: y - py / 4, along: alongX) { pixel($1, $0) }
+            edge(y + py, beyond: y + py * 5 / 4, along: alongX) { pixel($1, $0) }
             return cell
         }
         var cells: [Cell] = []
         cells.reserveCapacity(rows * cols)
         for r in 0..<rows { for c in 0..<cols { cells.append(read(r, c)) } }
+        // 格线是什么颜色。图大的时候抽几千格看就够了
+        dark = .infinity
+        let drawn = stride(from: 0, to: cells.count, by: cells.count / 4000 + 1)
+            .flatMap { read($0 / cols, $0 % cols).lines.compactMap { $0 } }
+        let line = drawn.isEmpty ? nil : Pixel.median(drawn)
+        // 细线印糊了会淡一半，所以得比线亮出两倍「看得出来」的量，才能只看明暗
+        dark = line.map { $0.sum + 2 * Cell.visible } ?? 0
+        for i in cells.indices where cells[i].color.sum < dark { cells[i] = read(i / cols, i % cols) }
 
         /// 有没有横竖两条线从这一格里穿过去，不管在格子的什么位置。零件里的格子都有，网格错开多少都看得出来；
         /// 水印、插画没有。
@@ -689,7 +730,7 @@ enum PartsSheetGrid {
             let off = drifts[Int(drift[i])], x = ox + (Double(i % cols) + off.x) * px, y = oy + (Double(i / cols) + off.y) * py
             return partial || (min(x / px, y / py) > -0.1 && x + px < Double(w) + px * 0.1 && y + py < Double(h) + py * 0.1)
         }
-        let judged = judge(cells, cols: cols)
+        let judged = judge(cells, cols: cols, line: line)
         var beads = cells.indices.map { judged.beads[$0] && fits($0) }, maybe = cells.indices.map { judged.maybe[$0] && fits($0) }
         // 挨着的两个零件，一个往下错开将近半格、一个往上错开将近半格，夹在中间的那一排两边各读了一遍：
         // 编号差一格，其实是同一排豆子。留大的那块里的，不然豆子会多算
@@ -740,8 +781,9 @@ enum PartsSheetGrid {
         return found
     }
 
+    /// - Parameter line: 格线的颜色
     /// - Returns: `beads` = 是不是豆子；`maybe` = 拿不准的；`inked` = 颜色跟底色不同，不管四边有没有线
-    private static func judge(_ cells: [Cell], cols: Int) -> (beads: [Bool], maybe: [Bool], inked: [Bool]) {
+    private static func judge(_ cells: [Cell], cols: Int, line: Pixel?) -> (beads: [Bool], maybe: [Bool], inked: [Bool]) {
         guard let papers = papers(of: cells, cols: cols) else {
             let none = cells.map { _ in false }
             return (none, none, none)
@@ -771,9 +813,21 @@ enum PartsSheetGrid {
         let inked = cells.indices.map { i in
             black[i] || ((shades[i].scale > 1.07 || shades[i].off > 14) && !showsPaper(i))
         }
+        /// 里面有没有印字。深色格子上印的是浅色字；阴影没那么深，边上露出一点底色不能当成字
+        func hasText(_ i: Int) -> Bool {
+            cells[i].hasDarkText || (cells[i].color.sum < paper.sum * 0.55 && cells[i].hasLightText)
+        }
+        /// 比底色深得多。看不见线、光凭颜色就认的，只能认这样的：浅的分不清是豆子，还是水印和插画
+        func isMuchDarkerThanPaper(_ i: Int) -> Bool { cells[i].color.sum < paper.sum * 0.7 }
+        /// 跟格线颜色差不多，线压在上面糊一下就看不出来了。四条边都得盖满：标题的粗笔画也是这个颜色，多半盖不满一格
+        func hidesLines(_ i: Int) -> Bool {
+            guard let line, isMuchDarkerThanPaper(i) else { return false }
+            let color = cells[i].color
+            return color.distance(line) < 60 && cells[i].edges.allSatisfy { $0.sum - color.sum < Cell.visible }
+        }
         // 不印色号的话，「没有字」就说明不了那一格是镂空。任意色常常不印，所以有一成印了就算
         let boxed = cells.indices.filter { !black[$0] && cells[$0].framed == 4 }
-        let printsCodes = boxed.filter { cells[$0].hasText }.count * 10 >= boxed.count
+        let printsCodes = boxed.filter(hasText).count * 10 >= boxed.count
         // 格线多深，看肯定是豆子的那些。深色豆子的边本来就暗，分不出线，不看它们。浅色的太少时只好全看
         let sure = boxed.filter { inked[$0] }
         let light = sure.filter { cells[$0].color.ink > paper.ink * 0.6 }
@@ -784,19 +838,23 @@ enum PartsSheetGrid {
         /// 颜色跟底色一样的格子是不是豆子。`slack` = 线可以比这张图的格线淡多少
         func isPaleBead(_ i: Int, slack: Float) -> Bool {
             cells[i].inks.allSatisfy { $0 < level + (paper.ink - level) * slack }
-                && (!printsCodes || cells[i].hasText || shades[i].off > 8)
+                && (!printsCodes || hasText(i) || shades[i].off > 8)
         }
         var beads = cells.indices.map { i in
-            black[i] || (inked[i] ? cells[i].framed >= 3 : isPaleBead(i, slack: 0.35))
+            black[i] || (inked[i] ? cells[i].framed >= 3 || hidesLines(i) : isPaleBead(i, slack: 0.35))
         }
         var maybe = cells.indices.map { i in
             !beads[i] && (inked[i] ? cells[i].framed == 2 : isPaleBead(i, slack: 0.6))
+        }
+        /// 深色豆子上的线有时淡得一点看不出，会零星漏几颗，所以跟旁边认定的豆子一个颜色就算
+        func matches(_ n: Int, _ i: Int) -> Bool {
+            !beads[n] && inked[n] && isMuchDarkerThanPaper(n) && cells[n].color.distance(cells[i].color) < 20
         }
         // 拿不准的，挨着认定的豆子就算
         var reached = beads.indices.filter { beads[$0] }
         while let i = reached.popLast() {
             for n in [i - cols, i + cols, i % cols > 0 ? i - 1 : -1, i % cols < cols - 1 ? i + 1 : -1]
-            where maybe.indices.contains(n) && maybe[n] {
+            where maybe.indices.contains(n) && (maybe[n] || matches(n, i)) {
                 maybe[n] = false
                 beads[n] = true
                 reached.append(n)

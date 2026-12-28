@@ -19,7 +19,10 @@ final class PartsSheetGridTests: XCTestCase {
         "...x......",
     ]
 
-    private func sheet(bead: UIColor = UIColor(red: 0.45, green: 0.85, blue: 1, alpha: 1)) -> PartsWorkImage {
+    /// 藏青豆子配深灰格线：线比豆子还浅
+    private let navy = UIColor(red: 0.22, green: 0.18, blue: 0.47, alpha: 1), gray = UIColor(white: 0.4, alpha: 1)
+
+    private func sheet(bead: UIColor = UIColor(red: 0.45, green: 0.85, blue: 1, alpha: 1), line: UIColor = .black) -> PartsWorkImage {
         let size = CGSize(width: 340, height: 270)
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
@@ -40,7 +43,7 @@ final class PartsSheetGridTests: XCTestCase {
                 // W 跟底色一样，只靠黑线和字认
                 (mark == "W" ? UIColor(white: 0.82, alpha: 1) : bead).setFill()
                 context.fill(rect)
-                UIColor.black.setStroke()
+                line.setStroke()
                 let path = UIBezierPath(rect: rect)
                 path.lineWidth = 2
                 path.stroke()
@@ -61,16 +64,69 @@ final class PartsSheetGridTests: XCTestCase {
 
     func testCutsConnectedParts() {
         let whole = CGRect(x: 0, y: 0, width: 1, height: 1)
-        let found = PartsSheetGrid.extract(work: sheet(), block: PartsGridBlock(rect: whole, calibration: calibration),
-                                           within: whole, page: 0)
-        XCTAssertEqual(found.singles, 1)
-        let masks = found.parts.compactMap(\.beadMask).sorted { $0.joined() < $1.joined() }
-        XCTAssertEqual(masks, [
-            ["11", "11"],
-            ["1111111", "1000001", "1022001", "1022001", "1000001", "1111111"],
-            ["11", "11", "11", "11", "11", "11"],
-        ].sorted { $0.joined() < $1.joined() })
-        XCTAssertTrue(found.parts.allSatisfy(\.isGridConfirmed))
+        for work in [sheet(), sheet(bead: navy, line: gray)] {
+            let found = PartsSheetGrid.extract(work: work, block: PartsGridBlock(rect: whole, calibration: calibration),
+                                               within: whole, page: 0)
+            XCTAssertEqual(found.singles, 1)
+            let masks = found.parts.compactMap(\.beadMask).sorted { $0.joined() < $1.joined() }
+            XCTAssertEqual(masks, [
+                ["11", "11"],
+                ["1111111", "1000001", "1022001", "1022001", "1000001", "1111111"],
+                ["11", "11", "11", "11", "11", "11"],
+            ].sorted { $0.joined() < $1.joined() })
+            XCTAssertTrue(found.parts.allSatisfy(\.isGridConfirmed))
+        }
+    }
+
+    /// 有的图纸格线是灰的，不比藏青、蓝、棕这些豆子暗，只认暗线的话它们会整片消失。手上的真图纸线都偏黑，看不出来，
+    /// 所以把颜色均匀取 64 个，各画两行三列的一小块，一块都不能少。最下面一排另外画：
+    /// - 棕色的，压缩之后跟灰线分不开；藏青的，正中间那格四边的线糊没了。这两块也是零件；
+    /// - 标题的粗笔画，跟格线颜色差不多，没盖满一格，不是零件；
+    /// - 深色的像素插画，一格一个颜色，不是零件；
+    /// - 浅粉的插画，花纹很淡，不是零件。右边紧挨着的两排是同一个颜色的豆子，这块才是。
+    func testEveryColorSurvivesGrayLines() throws {
+        let side = 18.0, size = CGSize(width: 33 * side, height: 29 * side), format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        func color(_ r: Double, _ g: Double, _ b: Double) -> UIColor { UIColor(red: r, green: g, blue: b, alpha: 1) }
+        let image = UIGraphicsImageRenderer(size: size, format: format).image { context in
+            func cell(_ row: Int, _ col: Int, _ fill: UIColor, line: UIColor? = nil, code: UIColor? = nil) {
+                let rect = CGRect(x: Double(col) * side, y: Double(row) * side, width: side, height: side)
+                fill.setFill()
+                context.fill(rect)
+                if let code {
+                    ("A" as NSString).draw(at: CGPoint(x: rect.minX + 5, y: rect.minY + 3),
+                                           withAttributes: [.font: UIFont.systemFont(ofSize: 10), .foregroundColor: code])
+                }
+                line?.setStroke()
+                if line != nil { context.cgContext.stroke(rect, width: 1.5) }
+            }
+            color(0.89, 0.91, 0.97).setFill()
+            context.fill(CGRect(origin: .zero, size: size))
+            for i in 0..<64 {
+                let rgb = [i / 16, i / 4 % 4, i % 4].map { 0.125 + 0.25 * Double($0) }
+                // 深色格子上印浅色的字
+                let code = UIColor(white: rgb.reduce(0, +) < 1.5 ? 0.9 : 0.1, alpha: 1)
+                for k in 0..<6 { cell(i / 8 * 3 + 1 + k / 3, i % 8 * 4 + 1 + k % 3, color(rgb[0], rgb[1], rgb[2]), line: gray, code: code) }
+            }
+            for k in 0..<6 { cell(25 + k / 3, 1 + k % 3, color(0.47, 0.35, 0.33), line: gray) }
+            for k in 0..<9 { cell(25 + k / 3, 5 + k % 3, navy, line: gray) }
+            navy.setFill()
+            context.fill(CGRect(x: 6 * side - 2, y: 26 * side - 2, width: side + 4, height: side + 4))
+            color(0.47, 0.35, 0.33).setFill()
+            context.fill(CGRect(x: 9 * side, y: 25 * side, width: 0.8 * side, height: 3 * side))
+            for k in 0..<18 { cell(25 + k / 6, 11 + k % 6, (k / 6 + k) % 2 == 0 ? color(0.55, 0.27, 0.12) : color(0.48, 0.33, 0.2)) }
+            for k in 0..<18 { cell(25 + k / 6, 20 + k % 6, color(0.98, 0.88, 0.9), line: color(0.82, 0.86, 0.98)) }
+            for k in 0..<6 { cell(25 + k / 3, 26 + k % 3, color(0.98, 0.88, 0.9), line: gray) }
+        }
+        // 图纸多半压缩过，细线的颜色会糊
+        let work = PartsWorkImage.whole(try XCTUnwrap(image.jpegData(compressionQuality: 0.8).flatMap(UIImage.init)))
+        let whole = CGRect(x: 0, y: 0, width: 1, height: 1)
+        let grid = PartsGridCalibration(cellWidth: side / size.width, cellHeight: side / size.height, originX: 0, originY: 0)
+        let found = PartsSheetGrid.extract(work: work, block: PartsGridBlock(rect: whole, calibration: grid), within: whole, page: 0).parts
+        // 第几块：从左到右、从上到下数。64 是棕色的，65 是藏青的，70 是浅粉的
+        let drawn = found.map { Int(($0.bounds.minY * 29).rounded()) / 3 * 8 + Int(($0.bounds.minX * 33).rounded()) / 4 }
+        XCTAssertEqual(drawn.sorted(), Array(0..<66) + [70])
+        for (i, part) in zip(drawn, found) { XCTAssertEqual(part.beadMask, Array(repeating: "111", count: i == 65 ? 3 : 2)) }
     }
 
     /// 白豆子跟底色差不多，每五格一条红线，还压着水印。红线不能把零件切开，水印不能算豆子。
@@ -136,7 +192,7 @@ final class PartsSheetGridTests: XCTestCase {
     /// 几个一起补、又套在一起时，一颗豆子只能算一次。
     func testFillsMissingMasks() {
         let whole = CGRect(x: 0, y: 0, width: 1, height: 1)
-        for work in [sheet(), sheet(bead: UIColor(red: 0.6, green: 0.05, blue: 0.1, alpha: 1))] {
+        for work in [sheet(), sheet(bead: UIColor(red: 0.6, green: 0.05, blue: 0.1, alpha: 1)), sheet(bead: navy, line: gray)] {
             let found = PartsSheetGrid.extract(work: work, block: PartsGridBlock(rect: whole, calibration: calibration),
                                                within: whole, page: 0).parts
             let bare = found.map { part in
