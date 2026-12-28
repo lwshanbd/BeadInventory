@@ -26,7 +26,8 @@
 //  这些颜色会整片消失。所以深色格子认的是「夹在两格中间、跟两边都不一样的一条」。浅色格子上的线一定显得暗，
 //  还是只认暗的，不然插画和水印的边会被当成线。
 //
-//  **空白处也可能印满格线。** 这种图纸上「有线」说明不了是豆子，得颜色不同，或者线比空白处的深。见 `papers`。
+//  **空白处也可能印满格线。** 这种图纸上「有线」说明不了是豆子，得颜色不同，或者线比空白处的深；
+//  两边的线差不多深，就看里面有没有印字。怎么发现的见 `papers`，怎么判见 `judge`。
 //
 //  每个画手的图纸都不一样，**不要拿一张图去调死数值**：格线有黑的、灰的，每五格还常画一条红的；
 //  底色有渐变的、垫着插画的。所以底色跟附近比，格线多深由这张图自己来定。
@@ -567,7 +568,8 @@ enum PartsSheetGrid {
 
     /// 从图上读一片格子，每格有没有豆子。`area` 里装得下的整格才读。
     /// - Parameters:
-    ///   - zone: 用户圈的区，`area` 比它大一圈。底纸看区的边上：区外面可能是标题，是另一种底色
+    ///   - zone: 用户圈的区，`area` 往外多看了几十格。空白处有没有印格线，只看区的边上：再往外可能是标题，
+    ///     是另一种底色。不传就把整个 `area` 当成区
     ///   - partial: 被 `area` 的边切掉一点、中心还在里面的格子也读
     ///   - seeksDrift: 有的零件整体错开了小半格，找出来按它自己的位置读。画手一排一排贴上去，
     ///     格子大小一样，起点常常没对齐
@@ -733,13 +735,14 @@ enum PartsSheetGrid {
             let off = drifts[Int(drift[i])], x = ox + (Double(i % cols) + off.x) * px, y = oy + (Double(i / cols) + off.y) * py
             return partial || (min(x / px, y / py) > -0.1 && x + px < Double(w) + px * 0.1 && y + py < Double(h) + py * 0.1)
         }
-        // 圈的区是哪几行、哪几列
-        let zone = zone ?? area
-        let zoneRows = (0..<rows).filter { (zone.minY...zone.maxY).contains(origin.y + (CGFloat($0) + 0.5) * CGFloat(ch)) }
-        let zoneCols = (0..<cols).filter { (zone.minX...zone.maxX).contains(origin.x + (CGFloat($0) + 0.5) * CGFloat(cw)) }
-        // 圈得比一格还窄，就一格都没有
-        let judged = judge(cells, cols: cols, line: line,
-                           zone: zoneCols.isEmpty ? [] : zoneRows.map { r in zoneCols.map { r * cols + $0 } })
+        /// 圈的区往外放几格，里面有哪些格子，一行一行的。圈得比一格还窄，就一格都没有
+        func inside(_ margin: Double) -> [[Int]] {
+            let zone = (zone ?? area).insetBy(dx: -cw * margin, dy: -ch * margin)
+            let zoneRows = (0..<rows).filter { (zone.minY...zone.maxY).contains(origin.y + (CGFloat($0) + 0.5) * CGFloat(ch)) }
+            let zoneCols = (0..<cols).filter { (zone.minX...zone.maxX).contains(origin.x + (CGFloat($0) + 0.5) * CGFloat(cw)) }
+            return zoneCols.isEmpty ? [] : zoneRows.map { r in zoneCols.map { r * cols + $0 } }
+        }
+        let judged = judge(cells, cols: cols, line: line, zone: inside(0), around: inside(2))
         var beads = cells.indices.map { judged.beads[$0] && fits($0) }, maybe = cells.indices.map { judged.maybe[$0] && fits($0) }
         // 挨着的两个零件，一个往下错开将近半格、一个往上错开将近半格，夹在中间的那一排两边各读了一遍：
         // 编号差一格，其实是同一排豆子。留大的那块里的，不然豆子会多算
@@ -792,10 +795,11 @@ enum PartsSheetGrid {
 
     /// - Parameters:
     ///   - line: 格线的颜色
-    ///   - zone: 圈的区里有哪些格子，一行一行的。`cells` 比它多一圈
+    ///   - zone: 圈的区里有哪些格子，一行一行的。`cells` 可能还包括区外面的
+    ///   - around: 区往外放两格，里面有哪些格子
     /// - Returns: `beads` = 是不是豆子；`maybe` = 拿不准的；`inked` = 颜色跟底色不同，不管四边有没有线
-    private static func judge(_ cells: [Cell], cols: Int, line: Pixel?, zone: [[Int]]) -> (beads: [Bool], maybe: [Bool], inked: [Bool]) {
-        guard let papers = papers(of: cells, cols: cols, zone: zone) else {
+    private static func judge(_ cells: [Cell], cols: Int, line: Pixel?, zone: [[Int]], around: [[Int]]) -> (beads: [Bool], maybe: [Bool], inked: [Bool]) {
+        guard let papers = papers(of: cells, cols: cols, zone: zone, around: around) else {
             let none = cells.map { _ in false }
             return (none, none, none)
         }
@@ -839,15 +843,16 @@ enum PartsSheetGrid {
         // 不印色号的话，「没有字」就说明不了那一格是镂空。任意色常常不印，所以有一成印了就算
         let boxed = cells.indices.filter { !black[$0] && cells[$0].framed == 4 }
         // 空白处也有格线的图纸，四边有线的多半是空白，只看肯定是豆子的那些
-        let sure = boxed.filter { inked[$0] }
-        let coded = papers.ruled == nil ? boxed : sure
+        let coded = papers.ruled == nil ? boxed : cells.indices.filter { inked[$0] }
         let printsCodes = coded.filter(hasText).count * 10 >= coded.count
         // 格线多深，看肯定是豆子的那些。深色豆子的边本来就暗，分不出线，不看它们。浅色的太少时只好全看
+        let sure = boxed.filter { inked[$0] }
         let light = sure.filter { cells[$0].color.ink > paper.ink * 0.6 }
         let lines = (light.count * 20 > sure.count ? light : sure).flatMap { cells[$0].inks }.sorted()
         // 八成的格线都比它深
         let level = lines.isEmpty ? paper.ink * 0.5 : min(lines[lines.count * 4 / 5], paper.ink * 0.75)
-        // 空白处也有格线时，豆子的线得明显比空白处的深才算。两边差不多深就看不出来，只能靠有没有印字
+        // 空白处也有格线时，跟底色一个颜色的豆子，线得明显比空白处的深才算。两边差不多深就只能看有没有印字，
+        // 图纸不印色号的，这种豆子一律不算
         var limit = Float.infinity, blind = false
         if let ruled = papers.ruled {
             blind = ruled - level < (paper.ink - level) * 0.25
@@ -857,7 +862,7 @@ enum PartsSheetGrid {
         /// 颜色跟底色一样的格子是不是豆子。`slack` = 线可以比这张图的格线淡多少
         func isPaleBead(_ i: Int, slack: Float) -> Bool {
             cells[i].inks.allSatisfy { $0 < min(level + (paper.ink - level) * slack, limit) }
-                && (printsCodes || !blind) && (!printsCodes || hasText(i) || shades[i].off > 8)
+                && (printsCodes ? hasText(i) || shades[i].off > 8 : !blind)
         }
         var beads = cells.indices.map { i in
             black[i] || (inked[i] ? cells[i].framed >= 3 || hidesLines(i) : isPaleBead(i, slack: 0.35))
@@ -888,7 +893,7 @@ enum PartsSheetGrid {
     /// 要是大多都有格线，底色就照那一圈的来。
     /// - Returns: `common` = 整个区的；`near` = 每一格附近的。底常常是渐变的，或者垫着插画；
     ///   `ruled` = 空白处也有格线时，那些线有多深
-    private static func papers(of cells: [Cell], cols: Int, zone: [[Int]]) -> (common: Pixel, near: [Pixel], ruled: Float?)? {
+    private static func papers(of cells: [Cell], cols: Int, zone: [[Int]], around: [[Int]]) -> (common: Pixel, near: [Pixel], ruled: Float?)? {
         func mostCommon(_ counts: [UInt32: Int]) -> Pixel? {
             counts.max { ($0.value, $1.key) < ($1.value, $0.key) }.map {
                 Pixel(r: Float($0.key >> 16 & 255), g: Float($0.key >> 8 & 255), b: Float($0.key & 255))
@@ -897,23 +902,26 @@ enum PartsSheetGrid {
         func key(_ c: Pixel) -> UInt32 { UInt32(c.r) << 16 | UInt32(c.g) << 8 | UInt32(c.b) }
         var open = cells.indices.filter { cells[$0].framed <= 1 }
         var ruled: Float?
-        // 区最外面那一圈格子
-        let rim = (zone.first ?? []) + (zone.last ?? []) + zone.flatMap { [$0[0], $0[$0.count - 1]] }
-        var edge: [UInt32: Int] = [:]
-        for i in rim { edge[key(cells[i].color), default: 0] += 1 }
-        if let blank = mostCommon(edge) {
+        // 圈得紧的时候，区的边上全是豆子，所以先看往外两格的那一圈。那里可能已经出了图纸，是另一种底色，
+        // 看不出来再看区自己的边。这时只认浅的线：线跟豆子的一样深，多半就是贴着零件圈的
+        for (zone, faintest) in [(around, Float(0)), (zone, 0.6)] where ruled == nil {
+            let rim = (zone.first ?? []) + (zone.last ?? []) + zone.flatMap { [$0[0], $0[$0.count - 1]] }
+            var edge: [UInt32: Int] = [:]
+            for i in rim { edge[key(cells[i].color), default: 0] += 1 }
+            guard let blank = mostCommon(edge) else { continue }
             func isBlank(_ i: Int) -> Bool { cells[i].color.distance(blank) < 40 }
             let blanks = rim.filter(isBlank), inside = zone.joined()
-            // 圈得紧的时候，边上可能全是豆子，也是大多有线。不过豆子多半印了字；再不然总有没线的空白露在外面，
-            // 就算是深色的底，也比黑豆子浅
+            // 边上也可能都是别的豆子。豆子多半印了字；再不然区里总有几格没线的空白，颜色跟边上的不一样。
+            // 黑豆子也没线，所以比边上暗太多的不数
             let bare = inside.filter { cells[$0].framed <= 1 && !isBlank($0) && cells[$0].color.sum > blank.sum * 0.4 }
-            if blanks.count * 3 > rim.count, blanks.filter({ cells[$0].framed >= 3 }).count * 2 > blanks.count,
-               blanks.filter({ cells[$0].hasDarkText }).count * 2 < blanks.count, bare.count * 20 < inside.count {
-                open = cells.indices.filter(isBlank)
-                // 看一格四边里第二淡的那条：最淡的可能在图外面，根本没有；两条深的可能压着每五格一条的粗线
-                let faint = blanks.map { cells[$0].inks.sorted()[2] }.sorted()
-                ruled = faint[faint.count / 2]
-            }
+            guard blanks.count * 3 > rim.count, blanks.filter({ cells[$0].framed >= 3 }).count * 2 > blanks.count,
+                  blanks.filter({ cells[$0].hasDarkText }).count * 2 < blanks.count, bare.count * 20 < inside.count else { continue }
+            // 看一格四边里第二淡的那条：最淡的可能在图外面，根本没有；两条深的可能压着每五格一条的粗线
+            let faint = blanks.map { cells[$0].inks.sorted()[2] }.sorted()[blanks.count / 2]
+            guard faint > blank.ink * faintest else { continue }
+            // 浅粉这样的豆子跟白纸也差不了多少，只留最像空白的，不然浅色豆子多的时候又拿它当了底色
+            open = cells.indices.filter { cells[$0].color.distance(blank) < 20 }
+            ruled = faint
         }
         var all: [UInt32: Int] = [:]
         for i in open.isEmpty ? Array(cells.indices) : open { all[key(cells[i].color), default: 0] += 1 }
