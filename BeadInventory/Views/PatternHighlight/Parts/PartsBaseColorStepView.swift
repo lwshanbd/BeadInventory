@@ -52,6 +52,10 @@ struct PartsBaseColorStepView: View {
     let calibration: PartsGridCalibration?
     @Binding var emptyHex: String?
     @Binding var anyColorHex: String?
+    /// 判色只在项目录入的色号里选，不去整个色库找
+    @Binding var legendOnly: Bool
+    /// 录入的色号里有几个是色库认得的。0 = 没有可选的范围，不显示那个开关。
+    let legendColorCount: Int
     let onContinue: () -> Void
 
     /// 要不要问「任意色」。单图纸模式不要：任意色是立体图纸色号表里的一行字，
@@ -78,7 +82,7 @@ struct PartsBaseColorStepView: View {
     private var activeSlot: Slot { showsAnyColor ? armed : .empty }
     /// 上一次点图没取到颜色时要说的那句话。nil = 一切正常。
     @State private var note: String?
-    /// 这次进来之后真的改过底色 / 任意色。
+    /// 这次进来之后真的改过底色 / 任意色 / 判色范围。
     ///
     /// 判过色的人退回这一屏多半就是为了改这两样，而主按钮「回核对颜色」什么都不重算 ——
     /// 不说一句，他改完按下去看到的还是照旧的颜色，会以为是没生效还是自己点错了。
@@ -217,10 +221,12 @@ struct PartsBaseColorStepView: View {
                     .foregroundStyle(Theme.ColorToken.Morandi.honey)
             }
 
+            if legendColorCount > 0 { legendOnlyRow }
+
             if let onKeepExisting {
                 // 刚改完底色就按「回核对颜色」＝什么都不会变。这一句是那次点击的唯一说法。
                 if repickedThisVisit {
-                    Text("修改底色后需要重新识别颜色才能生效，否则返回后仍是原来的识别结果。")
+                    Text("修改后需要重新识别颜色才能生效，否则返回后仍是原来的识别结果。")
                         .font(.footnote)
                         .foregroundStyle(Theme.ColorToken.Morandi.honey)
                         .multilineTextAlignment(.center)
@@ -260,6 +266,23 @@ struct PartsBaseColorStepView: View {
         }
         .padding()
         .background(.regularMaterial)
+    }
+
+    private var legendOnlyRow: some View {
+        Toggle(isOn: Binding(
+            get: { legendOnly },
+            set: { legendOnly = $0; repickedThisVisit = true }
+        )) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("仅匹配已录入的色号")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundColor(Theme.ColorToken.Text.primary)
+                Text("共 \(legendColorCount) 个色号")
+                    .font(.caption)
+                    .foregroundColor(Theme.ColorToken.Text.secondary)
+            }
+        }
+        .padding(.horizontal, Theme.Spacing.sm)
     }
 
     private func slotRow(slot: Slot, title: String, hint: LocalizedStringKey, hex: String?) -> some View {

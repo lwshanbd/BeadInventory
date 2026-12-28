@@ -126,12 +126,14 @@ enum PartsCellClassifier {
         availableColors: [BeadColor],
         emptyHex: String? = nil,
         anyColorHex: String? = nil,
+        legendOnly: Bool = false,
         progress: ((Int, Int) -> Void)? = nil
     ) -> Result {
         classify(pages: PartsPages(single: work), parts: parts, roi: roi,
                  calibrations: [calibration], colorSystem: colorSystem,
                  legendCodes: legendCodes, availableColors: availableColors,
-                 emptyHex: emptyHex, anyColorHex: anyColorHex, progress: progress)
+                 emptyHex: emptyHex, anyColorHex: anyColorHex,
+                 legendOnly: legendOnly, progress: progress)
     }
 
     /// 零件分在好几张图纸上时。所有零件**一起**聚类 —— 同一种豆子在哪张图上都得是同一个色号。
@@ -140,6 +142,7 @@ enum PartsCellClassifier {
     /// - Parameters:
     ///   - roi: 第 0 张的零件区。底色没指认时从这里猜。
     ///   - calibrations: 每张一份，下标是第几张
+    ///   - legendOnly: 只在图例里选色号，差得再远也不去全色库找。图例一个都对不上时不起作用
     static func classify(
         pages: PartsPages,
         parts: [BeadPart],
@@ -150,6 +153,7 @@ enum PartsCellClassifier {
         availableColors: [BeadColor],
         emptyHex: String? = nil,
         anyColorHex: String? = nil,
+        legendOnly: Bool = false,
         progress: ((Int, Int) -> Void)? = nil
     ) -> Result {
         // 底色：用户指认的优先，没指认才自己猜（从整个零件区取 ——
@@ -166,8 +170,14 @@ enum PartsCellClassifier {
                                    colorSystem: colorSystem)
         // 图例解释不了的那几类要去全色库兜底。兜底的范围按体系收窄，理由见 `matchableColors`。
         // 图例必须拿**没收窄的**色库去翻：图例里写了 P6，它就得认得出来。
-        let matchable = matchableColors(availableColors, legendColors: legend.colors,
-                                        colorSystem: colorSystem)
+        // 用户选了「仅匹配已录入的色号」就不给兜底的范围：每一类都落到图例里最近的那个。
+        // 这时几类颜色可能同号。`separateDistinctClusters` 只会在够近的图例色里换，
+        // 不会为了分开它们挪到一个差得很远的色号上。
+        let restricted = legendOnly && !legend.colors.isEmpty
+        let matchable = restricted
+            ? []
+            : matchableColors(availableColors, legendColors: legend.colors, colorSystem: colorSystem)
+        let legendLabs = restricted ? legend.colors.compactMap { GridCellSampler.lab(forHex: $0.colorHex) } : nil
 
         // 第一趟：把每个零件切格、量出每格的颜色
         var fittedParts: [BeadPart] = []
@@ -217,7 +227,7 @@ enum PartsCellClassifier {
                 enclosed.append(mask.map { $0.map { $0 == BeadPart.maskBead } })
             } else {
                 enclosed.append(enclosedLightCells(bitmap: bitmap, part: updated, labs: labs,
-                                                   backgroundLab: backgroundLab))
+                                                   backgroundLab: backgroundLab, onlyNear: legendLabs))
             }
             cellLabs.append(labs)
             updated.cells = Array(repeating: Array(repeating: .empty, count: grid.cols), count: grid.rows)
@@ -350,9 +360,13 @@ enum PartsCellClassifier {
     /// **整张纸都印满格子的图纸**上，零件外面的白纸也被线围成一格一格，全会被当成豆子。
     /// 认它的办法：零件框最外一圈的浅色格子大半都「被围死」—— 正常图纸上那一圈多半是
     /// 零件外面的白纸，连通到框外。碰到这种就整块不用这条规则，退回只看颜色。
+    ///
+    /// - Parameter beads: 限定了色号时，能用的那些颜色。跟哪个都不像的浅色格子不算豆子：
+    ///   不许判空的话，它只能塞进一个差得很远的色号，跟真豆子混成一组。nil = 没限定
     private static func enclosedLightCells(bitmap: PartsBitmap?, part: BeadPart,
                                            labs: [[LabColor?]],
-                                           backgroundLab: LabColor?) -> [[Bool]] {
+                                           backgroundLab: LabColor?,
+                                           onlyNear beads: [LabColor]? = nil) -> [[Bool]] {
         let none = labs.map { $0.map { _ in false } }
         guard let bitmap, let backgroundLab, labs.count == part.rows,
               labs.allSatisfy({ $0.count == part.cols }) else { return none }
@@ -365,7 +379,9 @@ enum PartsCellClassifier {
             for c in 0..<part.cols {
                 guard let lab = labs[r][c],
                       GridCellSampler.deltaE(lab, backgroundLab) <= emptyDeltaE + mergeDeltaE else { continue }
-                result[r][c] = walled[r][c]
+                result[r][c] = walled[r][c] && (beads?.contains {
+                    GridCellSampler.deltaE(lab, $0) <= legendMissDeltaE
+                } ?? true)
                 if r == 0 || c == 0 || r == part.rows - 1 || c == part.cols - 1 {
                     ringLight += 1
                     if walled[r][c] { ringWalled += 1 }
@@ -660,7 +676,8 @@ enum PartsCellClassifier {
     static func reclassify(
         work: PartsWorkImage,
         part: BeadPart,
-        palette: [PartsPaletteEntry]
+        palette: [PartsPaletteEntry],
+        legendOnly: Bool = false
     ) -> BeadPart? {
         let table: [(lab: LabColor, fill: PartCellFill)] = palette.compactMap { entry in
             guard let lab = GridCellSampler.lab(forHex: entry.hex) else { return nil }
@@ -677,7 +694,9 @@ enum PartsCellClassifier {
         // 底色取调色板里「空」那一类的颜色 —— 这块重判沿用的就是整张图纸那次的结论。
         let labs = modes.map { row in row.map { $0 >= 0 ? QuantizedRGB.labTable[Int($0)] : nil } }
         let emptyLab = palette.first { $0.role == .empty }.flatMap { GridCellSampler.lab(forHex: $0.hex) }
-        let walled = enclosedLightCells(bitmap: bitmap, part: part, labs: labs, backgroundLab: emptyLab)
+        // 限定了色号时，调色板里除了「空」就是全部能用的颜色
+        let walled = enclosedLightCells(bitmap: bitmap, part: part, labs: labs, backgroundLab: emptyLab,
+                                        onlyNear: legendOnly ? table.filter { $0.fill != .empty }.map(\.lab) : nil)
 
         func nearest(_ lab: LabColor, allowEmpty: Bool) -> PartCellFill? {
             var best: PartCellFill?

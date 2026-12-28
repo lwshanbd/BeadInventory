@@ -116,6 +116,8 @@ struct PartsSheetFlowView: View {
     /// 否则它们会被硬套到最近的色号上（见 PartsBaseColorStepView 的头注释）。
     @State private var emptyHex: String?
     @State private var anyColorHex: String?
+    /// 只在图例的色号里判色，见 `BeadPartsSheet.legendOnly`
+    @State private var legendOnly = false
 
     /// 零件摆在拼豆板上的位置。最后一屏的产物。
     @State private var boards: [PartsBoard] = []
@@ -623,6 +625,7 @@ struct PartsSheetFlowView: View {
             self.calibrations = Array(repeating: nil, count: self.rois.count)
             self.emptyHex = saved.emptyHex
             self.anyColorHex = saved.anyColorHex
+            self.legendOnly = saved.legendOnly ?? false
             self.anyColorCode = saved.anyColorCode
             self.legendUsage = saved.legendUsage ?? project.beadUsage
             self.syncedCellCounts = saved.syncedCellCounts
@@ -642,6 +645,7 @@ struct PartsSheetFlowView: View {
             self.detectedGeneration = sourceGeneration
             self.emptyHex = saved.emptyHex
             self.anyColorHex = saved.anyColorHex
+            self.legendOnly = saved.legendOnly ?? false
             self.detectedROIs = self.rois
             for (page, blocks) in (saved.sheetZones ?? []).enumerated() where !blocks.isEmpty {
                 self.sheetBlocks[page] = blocks
@@ -1062,6 +1066,7 @@ struct PartsSheetFlowView: View {
         let colors = inventoryManager.beadColors
         let base = emptyHex
         let any = anyColorHex
+        let legendOnly = self.legendOnly
         let fillsMasks = alignsSheet
         busy = "正在看每格什么颜色…"
 
@@ -1076,6 +1081,7 @@ struct PartsSheetFlowView: View {
                 availableColors: colors,
                 emptyHex: base,
                 anyColorHex: any,
+                legendOnly: legendOnly,
                 progress: { done, total in
                     Task { @MainActor in busy = "正在看每格什么颜色…（\(done)/\(total)）" }
                 }
@@ -1407,6 +1413,12 @@ struct PartsSheetFlowView: View {
                     calibration: calibrations.indices.contains(page) ? calibrations[page] : calibration,
                     emptyHex: tracked($emptyHex),
                     anyColorHex: tracked($anyColorHex),
+                    legendOnly: tracked($legendOnly),
+                    legendColorCount: PartsCellClassifier.resolveLegend(
+                        codes: legend.map(\.colorCode),
+                        availableColors: inventoryManager.beadColors,
+                        colorSystem: project.colorSystem
+                    ).colors.count,
                     onContinue: { requestClassification() },
                     // 非 nil 就是「判过色了」。原样回去，一格都不重算。
                     onKeepExisting: hasClassified
@@ -1433,7 +1445,7 @@ struct PartsSheetFlowView: View {
     /// 清单里给判过色的零件添了格子：按上次定下来的那套颜色给它重判一遍，
     /// 调用方只拿新添那几格的，核对过的留着。没判过色，或者取不到图时返回 nil。
     private func judgeColors(_ part: BeadPart) -> BeadPart? {
-        pages.work(for: part).flatMap { PartsCellClassifier.reclassify(work: $0, part: part, palette: palette) }
+        pages.work(for: part).flatMap { PartsCellClassifier.reclassify(work: $0, part: part, palette: palette, legendOnly: legendOnly) }
     }
 
     // MARK: - 每张图纸各自的那一份
@@ -1602,6 +1614,7 @@ struct PartsSheetFlowView: View {
         let colors = inventoryManager.beadColors
         let base = emptyHex
         let any = anyColorHex
+        let legendOnly = self.legendOnly
         let fillsMasks = alignsSheet, all = parts
         let judged = await Task.detached(priority: .userInitiated) { () -> [BeadPart] in
             let pending = fillsMasks ? PartsSheetGrid.fillMissingMasks(pending, all: all, pages: source) : pending
@@ -1612,12 +1625,12 @@ struct PartsSheetFlowView: View {
                 return PartsCellClassifier.classify(
                     pages: source, parts: pending, roi: currentROI, calibrations: currentCalibrations,
                     colorSystem: colorSystem, legendCodes: legend, availableColors: colors,
-                    emptyHex: base, anyColorHex: any
+                    emptyHex: base, anyColorHex: any, legendOnly: legendOnly
                 ).parts
             }
             return pending.map { part in
                 source.work(for: part).flatMap {
-                    PartsCellClassifier.reclassify(work: $0, part: part, palette: table)
+                    PartsCellClassifier.reclassify(work: $0, part: part, palette: table, legendOnly: legendOnly)
                 } ?? part
             }
         }.value
@@ -1701,6 +1714,7 @@ struct PartsSheetFlowView: View {
         sheet.assembledPartIds = liveAssembled.isEmpty ? nil : liveAssembled
         sheet.finishedAt = legacyFinishedAtToKeep
         sheet.ownerQQ = ownerQQ
+        sheet.legendOnly = legendOnly ? true : nil
         if alignsSheet {
             let zones = rois.indices.map { sheetBlocks[$0] ?? [] }, applied = rois.indices.map { appliedBlocks[$0] ?? [] }
             sheet.sheetZones = zones

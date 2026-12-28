@@ -546,6 +546,9 @@ struct BeadPartsSheet: Codable, Equatable, Sendable {
     /// 用户在图上指认的**任意色**（`RRGGBB`）。这个猜不出来 ——
     /// 它在图上就是一种普通豆子，「代表任意色」只写在色号表那一行字里。
     var anyColorHex: String?
+    /// 判色时只在 `legendUsage` 的色号里选，不去全色库找。nil = 没开。
+    /// Optional 是为了老数据（理由见 `boards`）。
+    var legendOnly: Bool?
     /// 零件摆在拼豆板上的位置。最后一步的产物，之前的步骤都是 nil。
     ///
     /// 刻意用 Optional 而不是 `[PartsBoard] = []`：合成的 `init(from:)` 不认

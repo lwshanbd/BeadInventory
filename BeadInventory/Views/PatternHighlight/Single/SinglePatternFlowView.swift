@@ -64,6 +64,8 @@ struct SinglePatternFlowView: View {
     /// 整张图纸当成一块。行列 / 格子范围 / 每格什么颜色都在它身上。
     @State private var sheet = BeadPart(rowBand: 0, bounds: .zero)
     @State private var emptyHex: String?
+    /// 只在项目录入的色号里判色，见 `BeadPatternGrid.legendOnly`
+    @State private var legendOnly = false
 
     /// 老数据里的四角。上一版允许把网格拉成梯形（容忍轻微透视），新流程算出来的
     /// 永远是矩形 —— 但**老项目存的梯形必须原样留着**，否则用户一进来就发现
@@ -233,6 +235,12 @@ struct SinglePatternFlowView: View {
                                 emptyHex: tracked($emptyHex),
                                 // 单图纸没有「任意色」这一档，所以这个 binding 永远不会被写。
                                 anyColorHex: .constant(nil),
+                                legendOnly: tracked($legendOnly),
+                                legendColorCount: PartsCellClassifier.resolveLegend(
+                                    codes: project.beadUsage.map(\.colorCode),
+                                    availableColors: inventoryManager.beadColors,
+                                    colorSystem: project.colorSystem
+                                ).colors.count,
                                 onContinue: { requestClassification() },
                                 showsAnyColor: false,
                                 emptyHint: "图纸上没有豆子的那一片留白",
@@ -449,6 +457,7 @@ struct SinglePatternFlowView: View {
             roi: roi,
             calibration: calibration,
             emptyHex: emptyHex,
+            legendOnly: legendOnly ? true : nil,
             gridConfirmed: sheet.gridConfirmed,
             doneColors: persistedDoneColors(matching: matrix),
             finishedAt: legacyFinishedAtToKeep,
@@ -619,6 +628,7 @@ struct SinglePatternFlowView: View {
             self.roi = grid.roi ?? area
             self.calibration = grid.calibration
             self.emptyHex = grid.emptyHex
+            self.legendOnly = grid.legendOnly ?? false
             self.doneColors = grid.doneColors ?? [:]
             // 老数据（还没用新流程重对过）才保留原来的四角，理由见 `legacyCorners`
             self.legacyCorners = grid.calibration == nil ? grid.corners : nil
@@ -866,6 +876,7 @@ struct SinglePatternFlowView: View {
         let legend = project.beadUsage.map(\.colorCode)
         let colors = inventoryManager.beadColors
         let base = emptyHex
+        let legendOnly = self.legendOnly
         busy = String(localized: "正在看每格什么颜色…")
 
         Task.detached(priority: .userInitiated) {
@@ -880,7 +891,8 @@ struct SinglePatternFlowView: View {
                 emptyHex: base,
                 // 单图纸没有「任意色」这一档：它是立体图纸色号表里的一行字，
                 // 平面图纸上不存在。
-                anyColorHex: nil
+                anyColorHex: nil,
+                legendOnly: legendOnly
             )
             await MainActor.run {
                 self.busy = nil

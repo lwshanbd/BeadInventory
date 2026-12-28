@@ -64,6 +64,9 @@ struct BeadPatternGrid: Codable, Equatable, Sendable {
     /// 否则整片空白会被硬套到最近的色号上（理由见 `PartsBaseColorStepView` 的头注释）。
     var emptyHex: String? = nil
 
+    /// 判色时只在项目录入的色号里选，不去全色库找。nil = 没开。
+    var legendOnly: Bool? = nil
+
     /// 用户在「量格子」那屏亲手点过「对齐了」。语义完全同 `BeadPart.gridConfirmed` ——
     /// 那一屏是跟多零件模式共用的，锁不跟着存下来的话，下次进来它会当成「没人对过」，
     /// 一进屏就按当前格距把用户对好的格线重新拟合一遍。
