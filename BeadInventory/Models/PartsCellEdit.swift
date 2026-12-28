@@ -221,9 +221,13 @@ enum PartsCellEdit {
                 }
             }
         }
-        // 合并过的零件，几块之间常常本来就隔着一道缝。只看这条线切开了哪几块
-        let blocks = pieces(of: cells).map { pieces(of: $0, cut: cut) }
+        // 有的零件几块之间本来就隔着一道缝：合并过的，或者擦掉了中间连着的格子。先看这条线切开了哪几块
+        let whole = pieces(of: cells), blocks = whole.map { pieces(of: $0, cut: cut) }
         var found = blocks.filter { $0.count > 1 }.flatMap { $0 }.sorted { $0.count > $1.count }
+        // 什么都没切断，或者只蹭下来一两格：看看是不是划在缝里，要分开的是缝两边的
+        if found.count < 2 || found[1].count < 3, let sides = apart(whole, by: points) {
+            return sides
+        }
         guard !found.isEmpty else { return nil }
         // 线画得抖，会在边上蹭下来一两格：还给挨着的那块
         while found.count > 2, let crumb = found.last, crumb.count < 3,
@@ -235,6 +239,44 @@ enum PartsCellEdit {
         found.sort { $0.count > $1.count }
         // 没被切到的还跟着最大的那份，它还是原来的零件
         blocks.filter { $0.count == 1 }.forEach { found[0].formUnion($0[0]) }
+        return found
+    }
+
+    /// 线从本来就不连着的两块之间穿过去，就从那里分开。没有穿过哪道缝时返回 nil。
+    private static func apart(_ blocks: [Set<SheetCell>], by line: [(x: Double, y: Double)]) -> [Set<SheetCell>]? {
+        guard blocks.count > 1 else { return nil }
+        let strokes = Array(zip(line, line.dropFirst()))
+        func isBetween(_ a: Set<SheetCell>, _ b: Set<SheetCell>) -> Bool {
+            func distance(_ p: SheetCell, _ q: SheetCell) -> Double { hypot(Double(p.row - q.row), Double(p.col - q.col)) }
+            let gap = a.reduce(Double.infinity) { near, p in b.reduce(near) { min($0, distance(p, $1)) } }
+            // 只看缝两边挨得近的格子，放宽三格：缝常常比线短，也不会正好划在最窄的地方
+            return a.contains { p in
+                b.contains { q in
+                    distance(p, q) <= gap + 3 && strokes.contains {
+                        crosses($0, $1, (Double(p.col) + 0.5, Double(p.row) + 0.5), (Double(q.col) + 0.5, Double(q.row) + 0.5))
+                    }
+                }
+            }
+        }
+        var touched: Set<Int> = []
+        for i in blocks.indices {
+            for j in blocks.indices.dropFirst(i + 1) where isBetween(blocks[i], blocks[j]) { touched.formUnion([i, j]) }
+        }
+        guard !touched.isEmpty else { return nil }
+        // 缝两边可能各有好几块，在线同一边的还算一份
+        let a = line[0], b = line[line.count - 1]
+        var left: Set<SheetCell> = [], right: Set<SheetCell> = []
+        for i in touched {
+            let side = blocks[i].reduce(0.0) { sum, cell in
+                let x = Double(cell.col) + 0.5 - a.x, y = Double(cell.row) + 0.5 - a.y
+                return sum + (b.x - a.x) * y - (b.y - a.y) * x
+            }
+            if side > 0 { left.formUnion(blocks[i]) } else { right.formUnion(blocks[i]) }
+        }
+        // 线拐了弯，说不清在哪一边，就一块一份
+        var found = (left.isEmpty || right.isEmpty ? touched.map { blocks[$0] } : [left, right]).sorted { $0.count > $1.count }
+        // 没碰到的还跟着最大的那份
+        for i in blocks.indices where !touched.contains(i) { found[0].formUnion(blocks[i]) }
         return found
     }
 
@@ -259,6 +301,8 @@ enum PartsCellEdit {
     }
 
     /// 连在一起的算一块，从大到小
+    static func pieces(of cells: Set<SheetCell>) -> [Set<SheetCell>] { pieces(of: cells, cut: []) }
+
     private static func pieces(of cells: Set<SheetCell>, cut: Set<Link> = [], diagonal: Bool = false) -> [Set<SheetCell>] {
         var left = cells, found: [Set<SheetCell>] = []
         while let start = left.popFirst() {

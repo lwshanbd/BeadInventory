@@ -141,6 +141,8 @@ struct PartsListStepView: View {
     @State private var painted: Set<SheetCell> = []
     /// 这一笔是去掉格子。按落笔的那一格定：落在零件上就是去掉，落在外面就是补上
     @State private var erasing = false
+    /// 开始编辑格子时零件占的格子。那时就不是连成一块的，记成空的
+    @State private var wholeBefore: Set<SheetCell> = []
     /// 刚才那条线没把零件分开
     @State private var cutMissed = false
     /// 可能认错的地方，查看过的不再列
@@ -1305,11 +1307,14 @@ struct PartsListStepView: View {
         guard let part = editing else { return }
         boxed = nil
         cutMissed = false
+        let cells = Set(shape(of: part)?.cells ?? [])
+        wholeBefore = PartsCellEdit.pieces(of: cells).count == 1 ? cells : []
         tool = kind
         focus(on: part.bounds, in: canvasSize)
     }
 
     private func endEditing() {
+        if tool == .paint { separateErased() }
         tool = .pan
         stroke = []
         painted = []
@@ -1317,6 +1322,16 @@ struct PartsListStepView: View {
         // 刚才多半放大到了某几格，回来要看得到整个零件
         if let part = editing { focus(on: part.bounds, in: canvasSize) }
         onPersist()
+    }
+
+    /// 擦掉中间连着的格子，两边就是两个零件了，不用再去点一次「拆分」。
+    /// 本来就断开的不动：那是用户自己合并的。新补上的格子没挨着零件也不拆：用户说了是这个零件的。
+    private func separateErased() {
+        guard let part = editing, let shape = shape(of: part), let zone = shape.zone else { return }
+        let pieces = PartsCellEdit.pieces(of: Set(shape.cells)).filter { !$0.isDisjoint(with: wholeBefore) }
+        guard pieces.count > 1 else { return }
+        remember()
+        for piece in pieces.dropFirst() { reshape(newPart(from: part), to: piece, in: zone, place: shape.grid) }
     }
 
     private var cellEditBar: some View {

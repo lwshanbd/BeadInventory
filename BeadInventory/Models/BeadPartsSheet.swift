@@ -302,6 +302,16 @@ struct BeadPart: Identifiable, Codable, Equatable, Sendable {
         return beadMask.map(Array.init)
     }
 
+    /// 切零件时、或者用户在清单里改零件时，已经定了不是它的豆子的格子：框里的空白，和别的零件的豆子。
+    /// `[行][列]`，true = 不是。多零件模式没有 `beadMask`，返回 nil。
+    ///
+    /// 核对颜色那屏每次刷新都要问一遍，所以按字节比，不走 `maskCells`（逐个拆字符慢得多）。
+    var settledBlanks: [[Bool]]? {
+        guard gridRect != nil, let beadMask, beadMask.count == rows, let bead = Self.maskBead.asciiValue else { return nil }
+        let blanks = beadMask.map { $0.utf8.map { $0 != bead } }
+        return blanks.allSatisfy { $0.count == cols } ? blanks : nil
+    }
+
     /// 框里属于别的零件的格子，记成「用户删掉的」：它们在图上有颜色，
     /// 放进核对页的「空」里会被当成判错。
     var cellsOfOtherParts: Set<Int>? {
