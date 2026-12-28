@@ -303,7 +303,8 @@ struct BeadPart: Identifiable, Codable, Equatable, Sendable {
     }
 
     /// 切零件时、或者用户在清单里改零件时，已经定了不是它的豆子的格子：框里的空白，和别的零件的豆子。
-    /// `[行][列]`，true = 不是。多零件模式没有 `beadMask`，返回 nil。
+    /// `[行][列]`，true = 不是。
+    /// 没有 `beadMask` 时返回 nil：多零件模式的零件，和一颗豆子都没认出来的。
     ///
     /// 核对颜色那屏每次刷新都要问一遍，所以按字节比，不走 `maskCells`（逐个拆字符慢得多）。
     var settledBlanks: [[Bool]]? {
