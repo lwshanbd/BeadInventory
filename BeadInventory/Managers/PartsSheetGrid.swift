@@ -13,19 +13,23 @@
 //  又画了阴影时，那样切会把好几个零件粘成一块；零件套在另一个零件的圆环里也分不开。
 //  这里先把一个区的网格对准，再逐格判断有没有豆子，上下左右连着的豆子就是一个零件。
 //
+//  区里也有整排错开小半格的零件：格子一样大，起点不一样。先按区的网格读一遍，再看每一片格子的格线
+//  差了多少，错开的按它自己的位置重读。
+//
 //  ## 一格算不算豆子
 //
-//  - 颜色跟附近的底色明显不同，而且四边有格线；或者整格是黑的（黑豆子跟黑描边分不出格线）；
-//  - 颜色跟底色一样，但四边都有线、里面印着色号字（白纸上的白豆子）。
+//  - 颜色跟附近的底色明显不同，四条边里至少三条有格线；或者整格是黑的（黑豆子跟黑描边分不出格线）；
+//  - 颜色跟底色一样，但四边都有线、里面印着色号字（白纸上的白豆子）。图纸不印色号的，四边有线就算。
 //
 //  每个画手的图纸都不一样，**不要拿一张图去调死数值**：格线有黑的、灰的，每五格还常画一条红的；
 //  底色有渐变的、垫着插画的。所以底色跟附近比，格线多深由这张图自己的豆子来定。
 //
-//  - 底色变暗不算「颜色不同」：阴影和半透明水印都只是把底色压暗；
-//  - 水印压在底色上也会变色，但那一格里还露着底色，豆子格里没有；
+//  - 底色变暗不算「颜色不同」：阴影和灰色水印只是把底色压暗；
+//  - 彩色水印会让底色变色，但那一格里还露着底色，豆子格里没有；
 //  - 单格的镂空四边也有线，靠里面没有字、颜色跟底色一模一样认出来。
 //
-//  剩下拿不准的（线偏淡、少一条边），挨着认定的豆子才算，不挨着的记在 `PartsSheetCells.maybe` 里。
+//  剩下拿不准的有两种：颜色不同但只有两条边有线；颜色跟底色一样，线又偏淡。
+//  挨着认定的豆子才算，不挨着的记在 `PartsSheetCells.maybe` 里。
 //  再怎么改也会有认错的，用户在零件清单里按格子改，见 `PartsCellEdit`。
 //
 
@@ -57,13 +61,15 @@ struct PartsSheetCells: Sendable {
     let beads: [Bool]
     /// 有点像豆子，但拿不准，也不挨着认定的豆子
     let maybe: [Bool]
-    /// 有的零件没压在这张网格上，整体错开了小半格（占一格的几分之几）。第 0 个是没错开的
+    /// 有的零件没压在这张网格上，整体错开了一点。记的是错开几格，比如 0.4。第 0 个是没错开的
     fileprivate let drifts: [Drift]
     /// 每一格是按哪个位置读的，`drifts` 的下标
     fileprivate let drift: [UInt8]
     /// 有豆子或者四边有线的格子有几个，其中四边都有线的有几个。格线压准了，两个数差不多
     fileprivate let solid: Int
     fileprivate let framed: Int
+    /// 用户在清单里擦掉、删掉的格子。图上看着还是像有豆子，合并时不能当成漏认的又补回来
+    var removed: Set<SheetCell> = []
 
     func cell(_ i: Int) -> SheetCell { SheetCell(row: first.row + i / cols, col: first.col + i % cols) }
 
@@ -72,6 +78,9 @@ struct PartsSheetCells: Sendable {
         let r = cell.row - first.row, c = cell.col - first.col
         return r >= 0 && c >= 0 && r < rows && c < cols ? r * cols + c : nil
     }
+
+    /// 这一格是按哪张网格读的
+    func grid(at cell: SheetCell) -> PartsGridCalibration { grid(index(of: cell).map { drift[$0] } ?? 0) }
 
     /// 这批格子实际压在哪张网格上：编号跟 `calibration` 一样，起点可能错开小半格
     func grid(for cells: Set<SheetCell>) -> PartsGridCalibration {
@@ -96,6 +105,9 @@ struct PartsSheetCells: Sendable {
     func looksFilled(_ cell: SheetCell) -> Bool {
         index(of: cell).map { beads[$0] || maybe[$0] } ?? false
     }
+
+    /// 像是有豆子、多半是漏认的
+    func looksMissed(_ cell: SheetCell) -> Bool { looksFilled(cell) && !removed.contains(cell) }
 }
 
 enum PartsSheetGrid {
@@ -112,31 +124,50 @@ enum PartsSheetGrid {
     /// 给一个区量网格。量不出来返回 nil。
     ///
     /// 用户随手一框，框大一点小一点、带没带进别的东西，量出来都得一样。所以不从一个初值附近找
-    /// （初值偏了就再也找不回来），而是把所有可能的格距扫一遍，挑跟图上的线最合拍的。
+    /// （初值偏了就再也找不回来），而是把所有可能的格距扫一遍，找跟图上的线最合拍的，再看是不是只量到了半格。
     static func fit(work: PartsWorkImage, rect: CGRect) -> PartsGridCalibration? {
         guard let bitmap = PartsBitmap.make(from: work, roi: rect, maxPixels: 6_000_000) else { return nil }
         let w = bitmap.width, h = bitmap.height
         guard min(w, h) >= 24 else { return nil }
-        let across = spectrum(lines(bitmap.quantized, from: 0, length: w, depth: h, step: 1, stride: w))
-        let down = spectrum(lines(bitmap.quantized, from: 0, length: h, depth: w, step: w, stride: 1))
-        func lattice(_ pitch: Double) -> Lattice { Lattice(pitch: pitch, x: across(pitch), y: down(pitch)) }
-
-        // 铺过的格子越多，格距差一点就越不合拍，所以越小的格距步子要越细
+        func lattice(_ pitch: Double, _ spectra: (x: Spectrum, y: Spectrum)) -> Lattice {
+            Lattice(pitch: pitch, x: spectra.x.at(pitch), y: spectra.y.at(pitch))
+        }
+        func strongest(_ tried: [Lattice]) -> Lattice? { tried.max { $0.score < $1.score } }
+        // 铺过的格子越多，格距差一点就越不合拍，所以越小的格距步子要越细。
+        // 一格不会只有 4 像素，但真格距的一半可能有这么小，也得扫到
         let longest = Double(min(w, h)) / 3, fineness = 0.3 / Double(max(w, h))
-        var tried: [Lattice] = [], pitch = 4.5
-        while pitch < longest {
-            tried.append(lattice(pitch))
-            pitch += pitch * pitch * fineness
+        var pitches = [3.8]
+        while let last = pitches.last, last < longest { pitches.append(last + last * last * fineness) }
+        let whole = spectra(bitmap, depth: max(w, h), pieces: 4)
+        guard let rough = strongest(pitches.map { lattice($0, whole) }) else { return nil }
+
+        // 一个区里常有几排零件错开小半格，整片一起看，格距会被带偏一点去迁就它们，铺过一百格就差出去了。
+        // 所以在它附近一条一条地看：一条里多半只有一排。
+        let strips = spectra(bitmap, depth: Int(rough.pitch * 12), pieces: 4), step = rough.pitch * rough.pitch * fineness
+        guard let near = strongest(stride(from: rough.pitch * 0.97, through: rough.pitch * 1.03, by: step).map({ lattice($0, strips) })),
+              let fine = strongest((-20...20).map { lattice(near.pitch + step * Double($0) / 20, strips) }) else { return nil }
+
+        // 最合拍的可能是真格距的一半、三分之一：格子正中间印着字；或者几排零件左右错开将近半格，
+        // 一排的线正好插在另一排的格子中间；或者线又细又清楚，几分之一格也一样合拍。
+        // 所以再看它的几倍，也合拍就换成大的，换到没有为止。要切成小块看，才不会互相抵消。
+        // 真的倍数至少有六成合拍，假的不到四成半。五倍例外：每五格常有一条粗线，假的也能有六成
+        var best = fine, tiles = strips
+        while true {
+            tiles = spectra(bitmap, depth: Int(best.pitch * 12), pieces: nil)
+            best = lattice(best.pitch, tiles)
+            guard let bigger = [(2.0, 0.5), (3.0, 0.5), (5.0, 0.75)].map({ (lattice(best.pitch * $0, tiles), $1) })
+                .last(where: { $0.pitch < longest && $0.share(of: best) > $1 })?.0 else { break }
+            best = bigger
         }
-        guard let strongest = tried.map(\.score).max(), strongest > 0 else { return nil }
-        // 真格距的一半、三分之一处也有线，几乎一样合拍；它的两倍、五倍（每五格一条粗线）差得远。取最大的那个峰。
-        let peaks = tried.indices.filter { i in
-            tried[i].score > strongest * 0.75 && tried[max(0, i - 1)...min(tried.count - 1, i + 1)].allSatisfy { $0.score <= tried[i].score }
-        }
-        guard let rough = peaks.last.map({ tried[$0] }) else { return nil }
-        let step = rough.pitch * rough.pitch * fineness
-        guard let best = (-40...40).map({ lattice(rough.pitch + step * 2 * Double($0) / 40) }).max(by: { $0.score < $1.score })
-        else { return nil }
+        // 横着或竖着凑不成规律，就是没圈到格子。有格子的至少有两成半，插画、水印那些地方多半不到一成半
+        guard min(best.x.strength, best.y.strength) > 0.2 else { return nil }
+
+        // 最后在整片上收准。上面是一段一段看的，差万分之几看不出来，铺过三百格两头就偏出一两成，白豆子会漏。
+        // 每一小块的格线各落在哪，格距对了，多数小块能连成同一张网格；错开的那几排连不上，不受它们影响。
+        let width = best.pitch, finest = 0.04 * width / Double(max(w, h))
+        best = stride(from: -0.004, through: 0.004, by: finest).map { lattice(width * (1 + $0), tiles) }
+            .max { $0.x.joined + $0.y.joined < $1.x.joined + $1.y.joined } ?? best
+
         let perX = Double(w) / Double(bitmap.roi.width), perY = Double(h) / Double(bitmap.roi.height)
         return PartsGridCalibration(
             cellWidth: best.pitch / perX, cellHeight: best.pitch / perY,
@@ -145,32 +176,58 @@ enum PartsSheetGrid {
         )
     }
 
+    /// 横竖两个方向的格线。一条一条地看，每条 `depth` 宽，各看各的，再把合拍的程度加起来。
+    /// - Parameter pieces: 每条顺着再切成几段。太短量不准，区小的时候少切几段。nil = 切成正方形的小块
+    private static func spectra(_ bitmap: PartsBitmap, depth: Int, pieces: Int?) -> (x: Spectrum, y: Spectrum) {
+        func cut(_ length: Int, into count: Int) -> [Range<Int>] {
+            (0..<max(1, count)).map { length * $0 / max(1, count)..<length * ($0 + 1) / max(1, count) }
+        }
+        let w = bitmap.width, h = bitmap.height
+        func along(_ length: Int) -> [Range<Int>] { cut(length, into: pieces.map { min($0, length / 500) } ?? length / depth) }
+        return (
+            Spectrum(cut(h, into: h / depth).flatMap { y in along(w).map { verticalLines(bitmap, x: $0, y: y) } }),
+            Spectrum(cut(w, into: w / depth).flatMap { x in along(h).map { horizontalLines(bitmap, x: x, y: $0) } })
+        )
+    }
+
+    /// 一段位置上各有多少格线
+    private struct Lines {
+        /// 从图上第几个像素起
+        var start: Int
+        var values: [Double]
+    }
+
+    private static func verticalLines(_ bitmap: PartsBitmap, x: Range<Int>, y: Range<Int>) -> Lines {
+        lines(bitmap.quantized, at: x, of: bitmap.width, step: 1, along: y, stride: bitmap.width)
+    }
+
+    private static func horizontalLines(_ bitmap: PartsBitmap, x: Range<Int>, y: Range<Int>) -> Lines {
+        lines(bitmap.quantized, at: y, of: bitmap.height, step: bitmap.width, along: x, stride: 1)
+    }
+
     /// 每一列（或每一行）上有多少格线。
     ///
     /// 只看「比两边都暗的细线」：阴影是渐变，色块的边只有一侧暗，都不算。
-    /// 色号字一格印一个，竖笔画跟格线一样有规律，但笔画短、格线长，所以连得越长算得越重。
+    /// 色号字一格印一个，竖笔画跟格线一样有规律，但笔画短、格线长，所以连得越长，一个像素算得越重。
     /// - Parameters:
-    ///   - from: 左上角那个像素的下标
-    ///   - length: 有几列；`step` = 往右一列，下标加多少
-    ///   - depth: 一列多长；`stride` = 往下一个像素，下标加多少
-    private static func lines(_ pixels: [Int32], from: Int, length: Int, depth: Int, step: Int, stride: Int) -> [Double] {
-        let ink = Pixel.inks
+    ///   - columns: 看哪几列，整张图有 `size` 列；`step` = 往右一列，下标加多少
+    ///   - rows: 每一列从哪看到哪；`stride` = 往下一个像素，下标加多少
+    private static func lines(_ pixels: [Int32], at columns: Range<Int>, of size: Int, step: Int,
+                              along rows: Range<Int>, stride: Int) -> Lines {
         let reach = 3
         // 竖线跟横线交叉的地方两边也是暗的，断这么几个像素不算断
         let gap = 3
-        // 再长也只算这么长：一条边框线不能压过几百条格线
+        // 连到这么长就肯定是线了，再长不再加重：一条边框线不能压过几百条格线
         let longest = 60
-        var total = [Double](repeating: 0, count: length)
-        guard length > reach * 2 else { return total }
-        for column in reach..<(length - reach) {
+        var total = [Double](repeating: 0, count: columns.count)
+        for column in columns where column >= reach && column < size - reach {
             var run = 0, blank = 0, sum = 0.0
             func close() {
-                if run > 0 { sum += Double(min(run, longest) * min(run, longest)) }
+                if run > 0 { sum += Double(min(run, longest) * run) }
                 run = 0
             }
-            for row in 0..<depth {
-                let i = from + row * stride + column * step
-                if min(ink[Int(pixels[i - reach * step])], ink[Int(pixels[i + reach * step])]) - ink[Int(pixels[i])] > 14 {
+            for row in rows {
+                if Pixel.isLine(pixels, row * stride + column * step, reach * step) {
                     run += 1 + blank
                     blank = 0
                 } else if run > 0 {
@@ -182,50 +239,63 @@ enum PartsSheetGrid {
                 }
             }
             close()
-            total[column] = sum
+            total[column - columns.lowerBound] = sum
         }
-        return total
+        return Lines(start: columns.lowerBound, values: total)
     }
 
     private struct Lattice {
         var pitch: Double
-        var x: (strength: Double, phase: Double)
-        var y: (strength: Double, phase: Double)
+        var x: Spectrum.Reading
+        var y: Spectrum.Reading
         var score: Double { x.strength + y.strength }
+        /// 有另一个格距的几成合拍。横竖两个方向都得合拍，按差的那个算
+        func share(of other: Lattice) -> Double {
+            min(x.strength / max(other.x.strength, 1e-9), y.strength / max(other.y.strength, 1e-9))
+        }
     }
 
-    /// 给定周期，这条曲线有多合拍、第一条线在哪（像素中心）。
-    ///
-    /// 分成几段各看各的，再把合拍的程度加起来：一个区里常有几排零件错开小半格，
-    /// 整条一起看的话，格距会被带偏一点去迁就它们，铺过一百格就差出去了。一段太短又量不准，小的区少分几段。
-    private static func spectrum(_ values: [Double]) -> (Double) -> (strength: Double, phase: Double) {
-        let segments = min(4, max(1, values.count / 500))
-        let total = max(values.reduce(0, +), 1e-9), mean = total / Double(values.count)
-        let length = (values.count + segments - 1) / segments
-        return { pitch in
-            // 逐个乘上去转角度，比每个点都算一遍正弦余弦快得多
+    private struct Spectrum {
+        struct Reading {
+            /// 每一段自己有多合拍，不管几段之间对不对得齐
+            var strength = 0.0
+            /// 能连成同一张网格的几段占几成
+            var joined = 0.0
+            /// 第一条线在哪（像素中心）
+            var phase = 0.0
+        }
+
+        private let stretches: [(lines: Lines, mean: Double)]
+        private let total: Double
+
+        init(_ stretches: [Lines]) {
+            self.stretches = stretches.map { ($0, $0.values.reduce(0, +) / Double(max(1, $0.values.count))) }
+            total = stretches.reduce(0) { $0 + $1.values.reduce(0, +) }
+        }
+
+        func at(_ pitch: Double) -> Reading {
+            guard total > 0 else { return Reading() }
+            // 每往后一个像素，角度多转一份，乘一次就行，比每个像素都算一遍正弦余弦快得多
             let turn = 2 * Double.pi / pitch, c = cos(turn), s = sin(turn)
-            var sums = [SIMD2<Double>](repeating: .zero, count: segments), x = 1.0, y = 0.0
-            values.withUnsafeBufferPointer { values in
-                for segment in 0..<segments {
-                    var re = 0.0, im = 0.0
-                    for i in segment * length..<min(values.count, (segment + 1) * length) {
-                        re += (values[i] - mean) * x
-                        im += (values[i] - mean) * y
-                        (x, y) = (x * c - y * s, x * s + y * c)
-                    }
-                    sums[segment] = SIMD2(re, im)
+            let sums = stretches.map { stretch -> SIMD2<Double> in
+                var x = cos(turn * Double(stretch.lines.start)), y = sin(turn * Double(stretch.lines.start)), re = 0.0, im = 0.0
+                for value in stretch.lines.values {
+                    re += (value - stretch.mean) * x
+                    im += (value - stretch.mean) * y
+                    (x, y) = (x * c - y * s, x * s + y * c)
                 }
+                return SIMD2(re, im)
             }
             func size(_ v: SIMD2<Double>) -> Double { (v * v).sum().squareRoot() }
-            // 线在哪儿听多数的：挑跟别的几段最一致的那一段，把跟它差不多的合起来
-            let lead = sums.max { a, b in
-                sums.reduce(0) { $0 + max(0, ($1 * a).sum()) } / max(size(a), 1e-9) < sums.reduce(0) { $0 + max(0, ($1 * b).sum()) } / max(size(b), 1e-9)
-            } ?? .zero
-            let agreed = sums.filter { ($0 * lead).sum() > 0.7 * size($0) * size(lead) }.reduce(.zero, +)
-            var phase = atan2(agreed.y, agreed.x) / (2 * Double.pi) * pitch
+            // 格线在哪，按多数段的来：一格分成 24 个位置，先找落在哪附近的最多，再把离它不到八分之一格的加在一起算
+            let lead = (0..<24).map { k -> (at: SIMD2<Double>, votes: Double) in
+                let at = SIMD2(cos(Double(k) * .pi / 12), sin(Double(k) * .pi / 12))
+                return (at, sums.reduce(0) { $0 + max(0, ($1 * at).sum()) })
+            }.max { $0.votes < $1.votes }!.at
+            let joined = sums.filter { ($0 * lead).sum() > 0.7 * size($0) }.reduce(.zero, +)
+            var phase = atan2(joined.y, joined.x) / (2 * Double.pi) * pitch
             if phase < 0 { phase += pitch }
-            return (sums.map(size).reduce(0, +) / total, phase + 0.5)
+            return Reading(strength: sums.map(size).reduce(0, +) / total, joined: size(joined) / total, phase: phase + 0.5)
         }
     }
 
@@ -239,7 +309,7 @@ enum PartsSheetGrid {
         var cells: PartsSheetCells?
     }
 
-    /// 逐格看一个区。圈的时候难免切到边上的零件，所以往外多看一圈。
+    /// 逐格看一个区。圈的时候难免切到边上的零件，所以往外多看 40 格。
     static func survey(work: PartsWorkImage, block: PartsGridBlock, within limit: CGRect) -> PartsSheetCells? {
         guard let calibration = block.calibration, calibration.isUsable else { return nil }
         let margin = 40.0
@@ -252,28 +322,7 @@ enum PartsSheetGrid {
     static func extract(work: PartsWorkImage, block: PartsGridBlock, within limit: CGRect, page: Int) -> Extraction {
         guard let grid = survey(work: work, block: block, within: limit) else { return Extraction() }
 
-        // 上下左右连通。错开的量不一样的不算连着：那是挨得近的两个零件
-        var label = [Int](repeating: -1, count: grid.beads.count)
-        var pieces: [[Int]] = []
-        for start in grid.beads.indices where grid.beads[start] && label[start] < 0 {
-            var cells: [Int] = [], stack = [start]
-            label[start] = pieces.count
-            while let i = stack.popLast() {
-                cells.append(i)
-                let r = i / grid.cols, c = i % grid.cols
-                for (nr, nc) in [(r - 1, c), (r + 1, c), (r, c - 1), (r, c + 1)]
-                where nr >= 0 && nc >= 0 && nr < grid.rows && nc < grid.cols {
-                    let n = nr * grid.cols + nc
-                    if grid.beads[n], label[n] < 0,
-                       grid.drift[n] == grid.drift[i] || grid.drifts[Int(grid.drift[n])].distance(to: grid.drifts[Int(grid.drift[i])]) < 0.25 {
-                        label[n] = pieces.count
-                        stack.append(n)
-                    }
-                }
-            }
-            pieces.append(cells)
-        }
-
+        let (pieces, label) = pieces(of: grid.beads, cols: grid.cols, drift: grid.drift, drifts: grid.drifts)
         var result = Extraction(cells: grid)
         for (index, cells) in pieces.enumerated() {
             let inside = cells.filter { block.rect.contains(grid.calibration.center(of: grid.cell($0))) }.count
@@ -296,8 +345,36 @@ enum PartsSheetGrid {
         return result
     }
 
-    /// 用户自己补的框、合并出来的框：按所在区的网格定好格子，框里的豆子都算它的，
-    /// 已经属于别的零件的除外。
+    /// 回「分区对齐」改过区之后，这一张图纸上该有哪些零件。
+    ///
+    /// - 区只是拉大拉小、格子没动：清单里的零件原样留着，合并、拆分、判好的颜色都还对得上，只添上新圈进来的；
+    /// - 格子动过的区：整个用新切的。`cut` 里还是同一个 id 的，是形状没变的零件，留清单里那份。
+    ///
+    /// - Parameters:
+    ///   - cut: 按现在的区切出来的
+    ///   - current: 清单里现在的
+    ///   - listed: 进过清单的。现在不在清单里，就是用户删掉、合并掉的
+    static func recut(_ cut: [BeadPart], over current: [BeadPart], listed: Set<UUID>,
+                      from before: [PartsGridBlock], to after: [PartsGridBlock]) -> [BeadPart] {
+        let cutIds = Set(cut.map(\.id))
+        let kept = current.filter { part in
+            if cutIds.contains(part.id) { return true }
+            let now = after.first { $0.contains(part) }
+            // 区外面用户自己补的框不归这一屏管，留着
+            guard let old = before.first(where: { $0.contains(part) }) else { return now == nil }
+            return now?.id == old.id && now?.calibration == old.calibration
+        }
+        let keptIds = Set(kept.map(\.id)), dropped = current.filter { !keptIds.contains($0.id) }
+        return kept + cut.filter { part in
+            guard !keptIds.contains(part.id), !kept.contains(where: { $0.sharesBeads(with: part) }) else { return false }
+            // 用户删掉的不让它回来。清单被删空了还回来切，就是想重新要这些零件，不拦。
+            // 合并进别的零件的不算删掉：合出来的那个这次没留下，它得回来，不然豆子就少了
+            return !listed.contains(part.id) || current.isEmpty || dropped.contains { $0.sharesBeads(with: part) }
+        }
+    }
+
+    /// 给只有框的零件定格子：按给的网格，框里的豆子都算它的，已经属于别的零件的除外。
+    /// 在清单里按格子改的不走这里，见 `PartsCellEdit`。
     ///
     /// 一颗豆子都没认出来时 `beadMask` 留空，判色时按颜色判：这种框多半是切零件时漏掉、用户亲手补的，
     /// 不能反过来当成整块都是空的。
@@ -384,6 +461,27 @@ enum PartsSheetGrid {
         return targets.map { byId[$0.id] ?? $0 }
     }
 
+    /// 连在一起的豆子算一块，上下左右连通。错开的量差到四分之一格的不算连着：那是挨得近的两个零件
+    /// - Returns: `label` = 每一格属于第几块，不是豆子的是 -1
+    private static func pieces(of beads: [Bool], cols: Int, drift: [UInt8], drifts: [PartsSheetCells.Drift]) -> (pieces: [[Int]], label: [Int]) {
+        var label = [Int](repeating: -1, count: beads.count), pieces: [[Int]] = []
+        for start in beads.indices where beads[start] && label[start] < 0 {
+            var cells: [Int] = [], stack = [start]
+            label[start] = pieces.count
+            while let i = stack.popLast() {
+                cells.append(i)
+                for n in [i - cols, i + cols, i % cols > 0 ? i - 1 : -1, i % cols < cols - 1 ? i + 1 : -1]
+                where beads.indices.contains(n) && beads[n] && label[n] < 0
+                    && (drift[n] == drift[i] || drifts[Int(drift[n])].distance(to: drifts[Int(drift[i])]) < 0.25) {
+                    label[n] = pieces.count
+                    stack.append(n)
+                }
+            }
+            pieces.append(cells)
+        }
+        return (pieces, label)
+    }
+
     private static func part(_ rect: CGRect, mask: [String], page: Int) -> BeadPart {
         var part = BeadPart(rowBand: 0, bounds: rect, gridRect: rect,
                             rows: mask.count, cols: mask[0].count,
@@ -406,7 +504,14 @@ enum PartsSheetGrid {
             let c = QuantizedRGB.center(of: $0)
             return Pixel(r: Float(c.r), g: Float(c.g), b: Float(c.b))
         }
-        static let inks: [Float] = table.map(\.ink)
+        static let channels: [SIMD4<Float>] = table.map { SIMD4($0.r, $0.g, $0.b, 0) }
+
+        /// 这个像素在不在一条线上：往两边各走 `side`，都比它亮。
+        /// 三个颜色通道里看掉得最多的那个：灰线压在绿豆子上、黑线压在深蓝豆子上，别的通道几乎不变。
+        static func isLine(_ pixels: [Int32], _ i: Int, _ side: Int) -> Bool {
+            let here = channels[Int(pixels[i])], a = channels[Int(pixels[i - side])], b = channels[Int(pixels[i + side])]
+            return (pointwiseMin(a, b) - here).max() > 14
+        }
     }
 
     private struct Cell {
@@ -434,8 +539,9 @@ enum PartsSheetGrid {
         // 零件区缩小之后，区外的零件跟工作图可能一点不沾，`area` 是空的
         guard !area.isNull, !area.isEmpty, calibration.isUsable else { return nil }
         let cw = calibration.cellWidth, ch = calibration.cellHeight
-        // 容一点误差：`area` 正好压在格线上时不能少读一行
-        let slack = partial ? 0.5 : 0.01
+        // 容一点误差：`area` 正好压在格线上时不能少读一行。
+        // 错开的零件贴着边时，它最外面那一排按区的网格算有一截在外面，也先读进来，贴准之后再看
+        let slack = partial || seeksDrift ? 0.5 : 0.01
         let c0 = ((Double(area.minX) - calibration.originX) / cw - slack).rounded(.up)
         let r0 = ((Double(area.minY) - calibration.originY) / ch - slack).rounded(.up)
         let cols = Int((Double(area.maxX) - calibration.originX) / cw + slack - c0)
@@ -451,7 +557,7 @@ enum PartsSheetGrid {
         guard px >= 6, py >= 6 else { return nil }
         let ox = (Double(origin.x) - Double(bitmap.roi.minX)) / Double(bitmap.roi.width) * Double(w)
         let oy = (Double(origin.y) - Double(bitmap.roi.minY)) / Double(bitmap.roi.height) * Double(h)
-        let table = Pixel.table, inks = Pixel.inks
+        let table = Pixel.table
         let reach = max(1, Int((px * 0.1).rounded()))
 
         func pixel(_ x: Int, _ y: Int) -> Pixel {
@@ -510,8 +616,7 @@ enum PartsSheetGrid {
             func isLine(_ start: Int, _ count: Int, _ stride: Int, _ side: Int) -> Bool {
                 var dark = 0
                 for k in Swift.stride(from: 0, to: count, by: 2) {
-                    let i = start + k * stride
-                    if min(inks[Int(bitmap.quantized[i - side])], inks[Int(bitmap.quantized[i + side])]) - inks[Int(bitmap.quantized[i])] > 14 { dark += 1 }
+                    if Pixel.isLine(bitmap.quantized, start + k * stride, side) { dark += 1 }
                 }
                 return dark * 10 > count * 3
             }
@@ -523,13 +628,13 @@ enum PartsSheetGrid {
             let x0 = max(0, Int(ox + Double(c.lowerBound) * px)), x1 = min(w, Int(ox + Double(c.upperBound + 1) * px))
             let y0 = max(0, Int(oy + Double(r.lowerBound) * py)), y1 = min(h, Int(oy + Double(r.upperBound + 1) * py))
             guard x1 - x0 > 12, y1 - y0 > 12 else { return nil }
-            let across = spectrum(lines(bitmap.quantized, from: y0 * w + x0, length: x1 - x0, depth: y1 - y0, step: 1, stride: w))(px)
-            let down = spectrum(lines(bitmap.quantized, from: y0 * w + x0, length: y1 - y0, depth: x1 - x0, step: w, stride: 1))(py)
+            let across = Spectrum([verticalLines(bitmap, x: x0..<x1, y: y0..<y1)]).at(px)
+            let down = Spectrum([horizontalLines(bitmap, x: x0..<x1, y: y0..<y1)]).at(py)
             func off(_ line: Double, _ origin: Double, _ pitch: Double) -> Double {
                 let d = (line - origin) / pitch
                 return d - d.rounded()
             }
-            return .init(x: off(Double(x0) + across.phase, ox, px), y: off(Double(y0) + down.phase, oy, py))
+            return .init(x: off(across.phase, ox, px), y: off(down.phase, oy, py))
         }
         var drifts = [PartsSheetCells.Drift()], drift = [UInt8](repeating: 0, count: cells.count)
         if seeksDrift {
@@ -541,7 +646,7 @@ enum PartsSheetGrid {
                 let rs = max(0, r.min()! - 2)...min(rows - 1, r.max()! + 2), cs = max(0, c.min()! - 2)...min(cols - 1, c.max()! + 2)
                 let around = rs.flatMap { r in cs.map { r * cols + $0 } }, members = Set(island)
                 let area = around.filter { members.contains($0) || (drift[$0] == 0 && !taken.contains($0)) }
-                // 四边都有线的格子有几个。真错开了的话，挪过去会多出一大截；没多就是量错了，照旧
+                // 四边都有线的格子有几个。真错开了的话，挪过去会变多；没变多就是量错了，照旧
                 let before = area.filter { cells[$0].framed == 4 }.count
                 var best: (cells: [Cell], framed: Int, drift: UInt8, isNew: PartsSheetCells.Drift?)?
                 func attempt(_ off: PartsSheetCells.Drift, _ index: UInt8, isNew: Bool, atLeast: Int) {
@@ -558,7 +663,7 @@ enum PartsSheetGrid {
                     let known = drifts.firstIndex { $0.distance(to: measured) < 0.06 }
                     if known != 0 {
                         attempt(known.map { drifts[$0] } ?? measured, UInt8(known ?? drifts.count), isNew: known == nil,
-                                atLeast: Int(Double(before) * 1.1) + 3)
+                                atLeast: before + 1)
                     }
                 }
                 guard let best else { continue }
@@ -569,10 +674,38 @@ enum PartsSheetGrid {
                 if let new = best.isNew { drifts.append(new) }
             }
         }
+        /// 贴准以后整格都在图里。伸出去一截的不能要：判色时是把图上那一块平均切成格子，伸出去就全切歪了
+        func fits(_ i: Int) -> Bool {
+            let off = drifts[Int(drift[i])], x = ox + (Double(i % cols) + off.x) * px, y = oy + (Double(i / cols) + off.y) * py
+            return partial || (min(x / px, y / py) > -0.1 && x + px < Double(w) + px * 0.1 && y + py < Double(h) + py * 0.1)
+        }
         let judged = judge(cells, cols: cols)
+        var beads = cells.indices.map { judged.beads[$0] && fits($0) }, maybe = cells.indices.map { judged.maybe[$0] && fits($0) }
+        // 挨着的两个零件，一个往下错开将近半格、一个往上错开将近半格，夹在中间的那一排两边各读了一遍：
+        // 编号差一格，其实是同一排豆子。留大的那块里的，不然豆子会多算
+        if drifts.count > 1 {
+            let (pieces, label) = pieces(of: beads, cols: cols, drift: drift, drifts: drifts)
+            /// 占着同一个地方的另一格
+            func twin(_ i: Int) -> Int? {
+                let off = drifts[Int(drift[i])]
+                for dr in -1...1 {
+                    for dc in -1...1 where i / cols + dr >= 0 && i / cols + dr < rows && i % cols + dc >= 0 && i % cols + dc < cols {
+                        let n = i + dr * cols + dc, other = drifts[Int(drift[n])]
+                        if drift[n] != drift[i], label[n] >= 0,
+                           max(abs(Double(dr) + other.y - off.y), abs(Double(dc) + other.x - off.x)) < 0.5 { return n }
+                    }
+                }
+                return nil
+            }
+            let repeated = cells.indices.filter { i in
+                guard beads[i] || maybe[i], let n = twin(i) else { return false }
+                return label[i] < 0 || pieces[label[i]].count < pieces[label[n]].count || (pieces[label[i]].count == pieces[label[n]].count && i > n)
+            }
+            for i in repeated { (beads[i], maybe[i]) = (false, false) }
+        }
         return PartsSheetCells(
             calibration: calibration, first: SheetCell(row: Int(r0), col: Int(c0)), rows: rows, cols: cols,
-            beads: judged.beads, maybe: judged.maybe, drifts: drifts, drift: drift,
+            beads: beads, maybe: maybe, drifts: drifts, drift: drift,
             solid: zip(cells, judged.inked).filter { $0.framed == 4 || $1 }.count,
             framed: cells.filter { $0.framed == 4 }.count
         )
@@ -631,7 +764,7 @@ enum PartsSheetGrid {
         // 不印色号的话，「没有字」就说明不了那一格是镂空。任意色常常不印，所以有一成印了就算
         let boxed = cells.indices.filter { !black[$0] && cells[$0].framed == 4 }
         let printsCodes = boxed.filter { cells[$0].hasText }.count * 10 >= boxed.count
-        // 格线多深，看肯定是豆子的那些。深色豆子的边本来就暗，分不出线，不看它们
+        // 格线多深，看肯定是豆子的那些。深色豆子的边本来就暗，分不出线，不看它们。浅色的太少时只好全看
         let sure = boxed.filter { inked[$0] }
         let light = sure.filter { cells[$0].color.ink > paper.ink * 0.6 }
         let lines = (light.count * 20 > sure.count ? light : sure).flatMap { cells[$0].inks }.sorted()

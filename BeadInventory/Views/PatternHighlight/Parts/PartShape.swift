@@ -11,11 +11,12 @@
 import SwiftUI
 
 struct PartShape {
-    /// 在哪个区。不在任何区里的是 nil，那种零件只能改框
+    /// 按哪个区的格子编号。先看它落在哪个区里；落在区外的，格子跟哪个区一样大就按哪个区。
+    /// 都对不上、或者还没对过格子的是 nil，那种零件只能改框
     let zone: PartsGridBlock?
     /// 零件自己压着的网格，编号跟区的一样（见 `PartsCellEdit.grid(of:in:)`）
     let grid: PartsGridCalibration?
-    /// 占了那个区的哪几格。不在任何区里时是空的
+    /// 占了那个区的哪几格。`zone` 是 nil 时是空的
     let cells: [SheetCell]
     /// 有几颗豆子
     let count: Int

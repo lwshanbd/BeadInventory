@@ -280,4 +280,38 @@ final class PartsBoardRepairTests: XCTestCase {
         XCTAssertFalse(part.isConnectorPart)
         XCTAssertFalse(part.isGridConfirmed)
     }
+
+    // MARK: - 零件清单里改了形状
+
+    /// 清单里去掉零件最上面一排、最左边一列，外框跟着缩小。板上剩下的豆子得留在原来的位置，转过、翻过的也一样：
+    /// 用户可能已经照着摆好了。
+    func testBeadsStayPutWhenShapeChanges() throws {
+        let id = UUID()
+        func part(_ rows: Range<Int>, _ cols: Range<Int>) -> BeadPart {
+            let rect = CGRect(x: 0.1 + Double(cols.lowerBound) * 0.01, y: 0.2 + Double(rows.lowerBound) * 0.02,
+                              width: Double(cols.count) * 0.01, height: Double(rows.count) * 0.02)
+            // 每一格的色号都不一样，挪错了看得出来
+            return BeadPart(id: id, rowBand: 0, bounds: rect, gridRect: rect, rows: rows.count, cols: cols.count,
+                            cells: rows.map { r in cols.map { .code("H\(r)\($0)") } })
+        }
+        func beads(_ part: BeadPart, _ boards: [PartsBoard]) throws -> Set<String> {
+            let placement = try XCTUnwrap(boards.first?.placements.first)
+            return Set(part.footprint(for: placement).beads.map { "\($0.key) \($0.col + placement.col) \($0.row + placement.row)" })
+        }
+        let whole = part(0..<4, 0..<3), trimmed = part(1..<4, 1..<3)
+        for turns in 0..<4 {
+            for mirrored in [false, true] {
+                let start = [PartsBoard(size: BeadBoardSize(cols: 29, rows: 29),
+                                        placements: [PartPlacement(partId: id, col: 10, row: 12, turns: turns, mirrored: mirrored)])]
+                var boards = start
+                PartsBoardRepair.follow(boards: &boards, from: [whole], to: [trimmed])
+                let left = try beads(trimmed, boards)
+                XCTAssertEqual(left.count, 6)
+                XCTAssertTrue(left.isSubset(of: try beads(whole, start)), "转 \(turns) 次，翻 \(mirrored)")
+                // 撤销回去还在老地方
+                PartsBoardRepair.follow(boards: &boards, from: [trimmed], to: [whole])
+                XCTAssertEqual(boards, start)
+            }
+        }
+    }
 }

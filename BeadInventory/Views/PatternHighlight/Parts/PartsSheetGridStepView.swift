@@ -697,9 +697,11 @@ struct PartsSheetGridStepView: View {
                 PartsSheetGrid.extract(work: source, block: block, within: limit, page: index)
             }.value
             guard !Task.isCancelled else { return }
-            // 只是框改大改小，框里原来的零件一格没变的话还用原来那份：名字、颜色、摆放都跟着它
             surveys[block.id] = found.cells
-            let known = keptParts + (cutouts[block.id]?.found ?? [])
+            // 形状没变的零件还用原来那份：名字、颜色、摆放都跟着它。
+            // 清单里改过形状的不算，上次切的那份还是改之前的样子，不能拿它的 id 冒充
+            let listed = Set(keptParts.map(\.id))
+            let known = keptParts + (cutouts[block.id]?.found.filter { !listed.contains($0.id) } ?? [])
             recutRestored(after: block.id)
             cutouts[block.id] = Cutout(
                 block: block,

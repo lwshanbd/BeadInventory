@@ -2,7 +2,7 @@
 //  CanvasTouchLayer.swift
 //  BeadInventory
 //
-//  「量格子」画布的手势层：单指拖动一套，双指（捏合 + 平移）一套。
+//  「量格子」、「分区对齐」和零件清单里编辑格子共用的手势层：单指拖动一套，双指（捏合 + 平移）一套。
 //
 //  为什么不用 SwiftUI 的 DragGesture + MagnifyGesture：
 //  单指拖动要拿去挪网格了，平移图片只能交给双指。而 `MagnifyGesture` 在 iOS 17 上
@@ -37,7 +37,7 @@ struct CanvasTouchLayer: UIViewRepresentable {
     /// 两指中点 + 从这一次双指开始到现在的缩放倍数
     var onTwoFingerChanged: (CGPoint, CGFloat) -> Void
     var onTwoFingerEnded: () -> Void
-    /// 点了一下，没拖动。nil = 不管点按
+    /// 点了一下，没拖动。nil = 不管点按，只在建这一层时看一次
     var onTap: ((CGPoint) -> Void)?
 
     func makeCoordinator() -> Coordinator { Coordinator() }
@@ -53,6 +53,9 @@ struct CanvasTouchLayer: UIViewRepresentable {
         two.minimumNumberOfTouches = 2
         two.maximumNumberOfTouches = 2
         let tap = onTap.map { _ in UITapGestureRecognizer(target: c, action: #selector(Coordinator.handleTap(_:))) }
+
+        // 手指挪动不到 45 点，系统仍然算点按。不互斥的话，短短划一笔会被处理两遍
+        tap?.require(toFail: one)
 
         for r in [one, pinch, two, tap].compactMap({ $0 }) {
             r.delegate = c

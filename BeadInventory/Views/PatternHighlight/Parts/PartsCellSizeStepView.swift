@@ -1597,9 +1597,10 @@ struct PartsCellSizeStepView: View {
         parts[index].gridRect = grid.rect
         parts[index].rows = grid.rows
         parts[index].cols = grid.cols
-        // 哪几格是豆子是按旧格线认的，判色前会按新格线重认；立体位置也是按旧格子算的，留着会摆错
+        // 哪几格是豆子是按旧格线认的，判色前会按新格线重认；立体位置也是按旧格子算的，留着会摆错。
+        // 用户在零件清单里定的那几格不重认：格子有几行几列没变，只是格线挪了小半格，还是那几颗豆子
         if GridShape(parts[index]).moved(from: before) {
-            parts[index].beadMask = nil
+            if parts[index].handShaped != true || before.rows != grid.rows || before.cols != grid.cols { parts[index].beadMask = nil }
             parts[index].space = nil
         }
     }

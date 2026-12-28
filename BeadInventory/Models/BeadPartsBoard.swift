@@ -826,6 +826,32 @@ enum PartsBoardRepair {
         return outcome
     }
 
+    /// 零件清单里改了零件占哪几格，外框的左上角常常跟着变，而板上记的正是左上角摆在哪。
+    /// 摆放跟着挪，已经照着摆好的豆子才还在原来的位置上。
+    static func follow(boards: inout [PartsBoard], from old: [BeadPart], to new: [BeadPart]) {
+        let before = Dictionary(old.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        /// 外框里的这一格，在板上转过、翻过之后落在第几行第几列
+        func turned(row: Int, col: Int, of part: BeadPart, by placement: PartPlacement) -> (row: Int, col: Int) {
+            var at = (row: row, col: placement.isMirrored ? part.cols - 1 - col : col), size = (rows: part.rows, cols: part.cols)
+            for _ in 0..<placement.turns { (at, size) = ((at.col, size.rows - 1 - at.row), (size.cols, size.rows)) }
+            return at
+        }
+        for part in new {
+            guard let was = before[part.id], let a = was.gridRect, let b = part.gridRect, a != b, was.rows > 0, was.cols > 0 else { continue }
+            // 现在的左上角是原来的第几行第几列
+            let row = Int(((b.minY - a.minY) / a.height * CGFloat(was.rows)).rounded())
+            let col = Int(((b.minX - a.minX) / a.width * CGFloat(was.cols)).rounded())
+            for index in boards.indices {
+                for slot in boards[index].placements.indices where boards[index].placements[slot].partId == part.id {
+                    let placement = boards[index].placements[slot]
+                    let then = turned(row: row, col: col, of: was, by: placement), now = turned(row: 0, col: 0, of: part, by: placement)
+                    boards[index].placements[slot].row += then.row - now.row
+                    boards[index].placements[slot].col += then.col - now.col
+                }
+            }
+        }
+    }
+
     /// 这块板上现在有哪些摆放站不住（**摆放** id）。纯查询，不改任何东西。
     ///
     /// 判定跟 `BoardOccupancy.canPlace` 完全等价，只是一次扫完，不是每个摆位各建一张
