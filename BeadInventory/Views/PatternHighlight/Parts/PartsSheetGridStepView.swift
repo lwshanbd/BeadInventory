@@ -11,6 +11,9 @@
 //  其余手势跟「量格子」一样：单指推格线，双指放大和移动。
 //  缩到看不清一格的时候不画格线（画出来是一片糊），这时单指也不推格线，免得误碰。
 //
+//  自动量不出来、或者量错了，用户点「重新选择网格大小」自己框一格：格线全部收起来，只留一个黄框，
+//  拖法跟「量格子」那一屏一样。框个大概就行，确认后照这个大小在整个区上收准。
+//
 
 import SwiftUI
 
@@ -74,10 +77,26 @@ struct PartsSheetGridStepView: View {
     @State private var pan: CGSize = .zero
     @State private var lastPan: CGSize = .zero
     @State private var pinchAnchor: CGPoint?
+    /// 正在重新选择网格大小。nil = 没有在选
+    @State private var picking: Picking?
+
+    private struct Picking {
+        /// 黄框，也就是一格（归一化）
+        var cell: CGRect
+        /// 正拖着黄框：拖的是不是右下角，和开始拖的时候框在哪
+        var drag: (resizes: Bool, from: CGRect)?
+        /// 选完、取消之后回到原来看着的地方
+        let zoom: CGFloat
+        let pan: CGSize
+    }
 
     /// 一格在屏幕上小于这么多点就不画格线
     private static let minCellPoints: CGFloat = 7
-    private static let maxZoom: CGFloat = 24
+    /// 重新选择网格大小时要放大到一格有九十点，大图纸得放大得多一些：图上一个像素最多放到 12 点
+    private var maxZoom: CGFloat {
+        guard picking != nil, transform.display.width > 0 else { return 24 }
+        return max(24, 12 * work.image.size.width / transform.display.width)
+    }
 
     /// 把手在框上的位置：-1 / 0 / 1 分别是左（上）、中、右（下）
     private struct Knob: Equatable {
@@ -161,7 +180,11 @@ struct PartsSheetGridStepView: View {
                     .frame(width: max(box.width, 1), height: max(box.height, 1))
                     .position(x: box.midX, y: box.midY)
 
-                overlay.allowsHitTesting(false)
+                if let picking {
+                    CellFrameOverlay(rect: transform.screenRect(picking.cell)).allowsHitTesting(false)
+                } else {
+                    overlay.allowsHitTesting(false)
+                }
 
                 CanvasTouchLayer(
                     onOneFingerBegan: beginDrag,
@@ -279,7 +302,14 @@ struct PartsSheetGridStepView: View {
     // MARK: - 手势
 
     private func beginDrag(at point: CGPoint) {
-        if drawing {
+        if let cell = picking?.cell {
+            let box = transform.screenRect(cell)
+            if hypot(point.x - box.maxX, point.y - box.maxY) <= 34 {
+                picking?.drag = (true, cell)
+            } else if box.insetBy(dx: -8, dy: -8).contains(point) {
+                picking?.drag = (false, cell)
+            }
+        } else if drawing {
             draftStart = point
         } else if let knob = knob(at: point) {
             resizing = knob
@@ -299,7 +329,10 @@ struct PartsSheetGridStepView: View {
     }
 
     private func dragChanged(_ translation: CGSize) {
-        if let draftStart {
+        if let drag = picking?.drag {
+            let d = transform.normalizedDelta(translation)
+            picking?.cell = drag.resizes ? resized(drag.from, by: d) : drag.from.offsetBy(dx: d.width, dy: d.height)
+        } else if let draftStart {
             draftRect = CGRect(corner: draftStart, to: CGPoint(x: draftStart.x + translation.width,
                                                                y: draftStart.y + translation.height))
         } else if let resizing, let block = selected {
@@ -314,7 +347,9 @@ struct PartsSheetGridStepView: View {
     }
 
     private func dragEnded() {
-        if draftStart != nil {
+        if picking?.drag != nil {
+            picking?.drag = nil
+        } else if draftStart != nil {
             let drawn = draftRect
             dragCancelled()
             if let drawn { addBlock(drawn) }
@@ -334,6 +369,10 @@ struct PartsSheetGridStepView: View {
     }
 
     private func dragCancelled() {
+        if let drag = picking?.drag {
+            picking?.cell = drag.from
+            picking?.drag = nil
+        }
         draftStart = nil
         draftRect = nil
         resizing = nil
@@ -351,7 +390,7 @@ struct PartsSheetGridStepView: View {
 
     private func pinchChanged(center: CGPoint, scale: CGFloat) {
         guard let anchor = pinchAnchor else { return }
-        zoom = max(1, min(Self.maxZoom, lastZoom * scale))
+        zoom = max(1, min(maxZoom, lastZoom * scale))
         let c = CGPoint(x: canvasSize.width / 2, y: canvasSize.height / 2)
         pan = clampPan(CGSize(width: center.x - c.x - (anchor.x - c.x) * zoom,
                               height: center.y - c.y - (anchor.y - c.y) * zoom), zoom: zoom)
@@ -366,15 +405,19 @@ struct PartsSheetGridStepView: View {
 
     /// 放大到图上某一块，让它摆在画布中间
     private func focus(on rect: CGRect) {
+        withAnimation(.easeInOut(duration: 0.25)) {
+            look(at: rect) { min(canvasSize.width / $0.width, canvasSize.height / $0.height) * 0.85 }
+        }
+    }
+
+    /// - Parameter scale: 要放大几倍，参数是这一块没放大时在屏幕上有多大
+    private func look(at rect: CGRect, scale: (CGSize) -> CGFloat) {
         let flat = PartsCanvasTransform(region: work.region, display: transform.display,
                                         size: canvasSize, zoom: 1, pan: .zero).screenRect(rect)
         guard flat.width > 0, flat.height > 0 else { return }
-        let z = max(1, min(Self.maxZoom, min(canvasSize.width / flat.width, canvasSize.height / flat.height) * 0.85))
-        withAnimation(.easeInOut(duration: 0.25)) {
-            zoom = z
-            pan = clampPan(CGSize(width: -(flat.midX - canvasSize.width / 2) * z,
-                                  height: -(flat.midY - canvasSize.height / 2) * z), zoom: z)
-        }
+        zoom = max(1, min(maxZoom, scale(flat.size)))
+        pan = clampPan(CGSize(width: -(flat.midX - canvasSize.width / 2) * zoom,
+                              height: -(flat.midY - canvasSize.height / 2) * zoom), zoom: zoom)
         lastZoom = zoom
         lastPan = pan
     }
@@ -385,13 +428,15 @@ struct PartsSheetGridStepView: View {
         VStack(spacing: Theme.Spacing.md) {
             status
             blockBar
-            // 圈区域时控件只是藏起来，不撤掉：底部一变矮，图就会往下跳一截，手指会圈偏
+            // 圈区域、选网格大小时控件只是藏起来，不撤掉：底部一变矮，图就会往下跳一截，手指会圈偏
             controls
-                .opacity(drawing ? 0 : 1)
-                .allowsHitTesting(!drawing)
-                .accessibilityHidden(drawing)
+                .opacity(drawing || picking != nil ? 0 : 1)
+                .allowsHitTesting(!drawing && picking == nil)
+                .accessibilityHidden(drawing || picking != nil)
                 .overlay {
-                    if drawing {
+                    if picking != nil {
+                        pickingControls
+                    } else if drawing {
                         Text("在图上拖动，圈出 \(Self.zoneName(blocks.count)) 区")
                             .font(.headline)
                             .foregroundStyle(Theme.ColorToken.Text.primary)
@@ -405,7 +450,7 @@ struct PartsSheetGridStepView: View {
             .buttonStyle(.borderedProminent)
             .controlSize(.large)
             // 有几张图纸时，不是每一张上都有零件
-            .disabled(!ready || (drawing && !blocks.isEmpty) || (parts.isEmpty && !hasNextPage && page == 0))
+            .disabled(!ready || picking != nil || (drawing && !blocks.isEmpty) || (parts.isEmpty && !hasNextPage && page == 0))
         }
         .padding()
         .background(.regularMaterial)
@@ -419,7 +464,7 @@ struct PartsSheetGridStepView: View {
             } else if measuring {
                 Text("正在测量…").foregroundStyle(Theme.ColorToken.Text.secondary)
             } else if let failed = blocks.firstIndex(where: { $0.calibration == nil }) {
-                Label("未能测出 \(Self.zoneName(failed)) 区的网格，请调整区域边框或重新圈选", systemImage: "exclamationmark.triangle")
+                Label("未能测出 \(Self.zoneName(failed)) 区的网格，请调整区域边框，或重新选择网格大小", systemImage: "exclamationmark.triangle")
                     .foregroundStyle(Theme.ColorToken.Status.warning)
             } else if !ready {
                 Text("正在识别零件…").foregroundStyle(Theme.ColorToken.Text.secondary)
@@ -458,7 +503,7 @@ struct PartsSheetGridStepView: View {
                 }
             }
         }
-        .disabled(measuring)
+        .disabled(measuring || picking != nil)
     }
 
     /// A、B、C……跟图纸上的叫法一样
@@ -493,6 +538,7 @@ struct PartsSheetGridStepView: View {
                 }
                 arrow("chevron.down", 0, 1)
             }
+            .disabled(selected?.calibration == nil)
             VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
                 HStack(spacing: Theme.Spacing.xs) {
                     Text("一格").foregroundStyle(Theme.ColorToken.Text.secondary)
@@ -511,21 +557,51 @@ struct PartsSheetGridStepView: View {
                         .buttonStyle(.plain)
                     }
                 }
-                HStack(spacing: Theme.Spacing.lg) {
-                    Button { Task { await measureSelected() } } label: {
-                        Label("自动对齐", systemImage: "wand.and.stars")
+                .disabled(selected?.calibration == nil)
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack(spacing: Theme.Spacing.lg) {
+                        Button { Task { await measureSelected() } } label: {
+                            Label("自动对齐", systemImage: "wand.and.stars")
+                        }
+                        Button(action: checkNextCorner) {
+                            Label("逐角检查", systemImage: "viewfinder")
+                        }
                     }
-                    Button(action: checkNextCorner) {
-                        Label("逐角检查", systemImage: "viewfinder")
+                    .frame(minHeight: 34)
+                    .disabled(selected?.calibration == nil)
+                    // 量不出网格的时候最需要它，所以不跟上面几个一起变灰
+                    Button(action: startPicking) {
+                        Label("重新选择网格大小", systemImage: "square.dashed.inset.filled")
+                            .frame(minHeight: 34)
                     }
+                    .disabled(selected == nil)
                 }
                 .font(.footnote)
-                .frame(minHeight: 36)
+                .buttonStyle(.plain)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .foregroundColor(Theme.ColorToken.Text.primary)
-        .disabled(measuring || selected?.calibration == nil)
+        .disabled(measuring)
+    }
+
+    private var pickingControls: some View {
+        VStack(spacing: Theme.Spacing.md) {
+            Text("黄色方框代表一格：拖动框体可移动位置，拖动右下角圆点可调整大小；在空白处拖动可平移图片。")
+                .font(.footnote)
+                .foregroundStyle(Theme.ColorToken.Text.secondary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: Theme.Spacing.md) {
+                Button(action: endPicking) {
+                    Text("取消").frame(maxWidth: .infinity, minHeight: 32)
+                }
+                Button { Task { await usePicked() } } label: {
+                    Label("使用此大小", systemImage: "checkmark").frame(maxWidth: .infinity, minHeight: 32)
+                }
+            }
+            .buttonStyle(.bordered)
+        }
     }
 
     private func arrow(_ icon: String, _ dx: Double, _ dy: Double) -> some View {
@@ -594,6 +670,67 @@ struct PartsSheetGridStepView: View {
     private func resetView() {
         zoom = 1; lastZoom = 1
         pan = .zero; lastPan = .zero
+    }
+
+    // MARK: - 重新选择网格大小
+
+    /// 黄框先摆在离画面中间最近的一颗豆子上，再放大到它有九十点左右，手指才拖得准。
+    private func startPicking() {
+        guard let block = selected, sheet.width > 0 else { return }
+        // 这个区没量出来就先照别的区的大小，同一张图纸上多半一样大。都没有就取短边的二十分之一，让用户去拖
+        let known = block.calibration ?? blocks.lazy.compactMap(\.calibration).first
+        let width = known.map { CGFloat($0.cellWidth) }
+            ?? min(block.rect.width, block.rect.height * sheet.height / sheet.width) / 20
+        let size = CGSize(width: width, height: width * sheet.width / sheet.height)
+        let middle = zoom > 1 ? transform.normalized(CGPoint(x: canvasSize.width / 2, y: canvasSize.height / 2))
+                              : CGPoint(x: block.rect.midX, y: block.rect.midY)
+        func gap(_ run: CGRect) -> CGFloat {
+            hypot(max(run.minX - middle.x, 0, middle.x - run.maxX) * sheet.width,
+                  max(run.minY - middle.y, 0, middle.y - run.maxY) * sheet.height)
+        }
+        var cell = CGRect(x: middle.x - size.width / 2, y: middle.y - size.height / 2, width: size.width, height: size.height)
+        if let run = cutouts[block.id]?.runs.joined().min(by: { gap($0) < gap($1) }) {
+            let before = ((min(max(middle.x, run.minX), run.maxX - size.width / 2) - run.minX) / size.width).rounded(.down)
+            cell.origin = CGPoint(x: run.minX + max(0, before) * size.width, y: run.minY)
+        }
+        picking = Picking(cell: cell, zoom: zoom, pan: pan)
+        look(at: cell) { 90 / $0.width }
+    }
+
+    /// 左上角钉住不动。豆子是方的，横竖按同一个比例走。
+    private func resized(_ cell: CGRect, by d: CGSize) -> CGRect {
+        guard let block = selected, sheet.width > 0 else { return cell }
+        let scale = 1 + (d.width / cell.width + d.height / cell.height) / 2
+        // 再小就量不了了，再大一个区也装不下几格
+        let width = min(max(cell.width * scale, 4 / sheet.width), block.rect.width / 2)
+        return CGRect(x: cell.minX, y: cell.minY, width: width, height: width * sheet.width / sheet.height)
+    }
+
+    private func endPicking() {
+        guard let picking else { return }
+        self.picking = nil
+        (zoom, lastZoom) = (picking.zoom, picking.zoom)
+        (pan, lastPan) = (picking.pan, picking.pan)
+    }
+
+    /// 照用户框的大小在整个区上收准。附近找不到合拍的格线，就原样用他框的那一格。
+    private func usePicked() async {
+        guard let cell = picking?.cell, let block = selected else { return }
+        endPicking()
+        // 大小没动过就不用重量
+        if let current = block.calibration, abs(cell.width - current.cellWidth) < current.cellWidth * 0.001 { return }
+        let source = work
+        measuring = true
+        let fitted = await Task.detached(priority: .userInitiated) {
+            PartsSheetGrid.fit(work: source, rect: block.rect, picked: cell.width)
+        }.value
+        measuring = false
+        guard let index = blocks.firstIndex(where: { $0.id == block.id }) else { return }
+        // 用户定的大小，之后改框不再自动重量
+        autoFitted.remove(block.id)
+        blocks[index].calibration = fitted ?? PartsGridCalibration(
+            cellWidth: cell.width, cellHeight: cell.height, originX: cell.minX, originY: cell.minY
+        )
     }
 
     // MARK: - 分区

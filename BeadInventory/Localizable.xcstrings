@@ -15572,12 +15572,12 @@
         }
       }
     },
-    "未能测出 %@ 区的网格，请调整区域边框或重新圈选" : {
+    "未能测出 %@ 区的网格，请调整区域边框，或重新选择网格大小" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Grid not found in area %@. Adjust its border or mark it again."
+            "value" : "Grid not found in area %@. Adjust its border or resize the cell."
           }
         }
       }

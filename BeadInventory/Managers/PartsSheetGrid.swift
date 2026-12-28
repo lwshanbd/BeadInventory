@@ -125,26 +125,37 @@ enum PartsSheetGrid {
     ///
     /// 用户随手一框，框大一点小一点、带没带进别的东西，量出来都得一样。所以不从一个初值附近找
     /// （初值偏了就再也找不回来），而是把所有可能的格距扫一遍，找跟图上的线最合拍的，再看是不是只量到了半格。
-    static func fit(work: PartsWorkImage, rect: CGRect) -> PartsGridCalibration? {
+    /// - Parameter picked: 用户自己框出来的一格有多宽（归一化）。给了就听他的，只在这个大小附近收准：
+    ///   手框的总会差一两个像素，铺过一百格就偏出去好几格
+    static func fit(work: PartsWorkImage, rect: CGRect, picked: CGFloat? = nil) -> PartsGridCalibration? {
         guard let bitmap = PartsBitmap.make(from: work, roi: rect, maxPixels: 6_000_000) else { return nil }
         let w = bitmap.width, h = bitmap.height
         guard min(w, h) >= 24 else { return nil }
+        let perX = Double(w) / Double(bitmap.roi.width), perY = Double(h) / Double(bitmap.roi.height)
         func lattice(_ pitch: Double, _ spectra: (x: Spectrum, y: Spectrum)) -> Lattice {
             Lattice(pitch: pitch, x: spectra.x.at(pitch), y: spectra.y.at(pitch))
         }
         func strongest(_ tried: [Lattice]) -> Lattice? { tried.max { $0.score < $1.score } }
         // 铺过的格子越多，格距差一点就越不合拍，所以越小的格距步子要越细。
         // 一格不会只有 4 像素，但真格距的一半可能有这么小，也得扫到
-        let longest = Double(min(w, h)) / 3, fineness = 0.3 / Double(max(w, h))
-        var pitches = [3.8]
-        while let last = pitches.last, last < longest { pitches.append(last + last * last * fineness) }
-        let whole = spectra(bitmap, depth: max(w, h), pieces: 4)
-        guard let rough = strongest(pitches.map { lattice($0, whole) }) else { return nil }
+        let shortest = 3.8, longest = Double(min(w, h)) / 3, fineness = 0.3 / Double(max(w, h))
+        /// 大概多大，和可能差几成
+        let rough: Double, reach: Double
+        if let picked {
+            (rough, reach) = (Double(picked) * perX, 0.1)
+            guard rough >= shortest else { return nil }
+        } else {
+            var pitches = [shortest]
+            while let last = pitches.last, last < longest { pitches.append(last + last * last * fineness) }
+            let whole = spectra(bitmap, depth: max(w, h), pieces: 4)
+            guard let found = strongest(pitches.map { lattice($0, whole) }) else { return nil }
+            (rough, reach) = (found.pitch, 0.03)
+        }
 
         // 一个区里常有几排零件错开小半格，整片一起看，格距会被带偏一点去迁就它们，铺过一百格就差出去了。
         // 所以在它附近一条一条地看：一条里多半只有一排。
-        let strips = spectra(bitmap, depth: Int(rough.pitch * 12), pieces: 4), step = rough.pitch * rough.pitch * fineness
-        guard let near = strongest(stride(from: rough.pitch * 0.97, through: rough.pitch * 1.03, by: step).map({ lattice($0, strips) })),
+        let strips = spectra(bitmap, depth: Int(rough * 12), pieces: 4), step = rough * rough * fineness
+        guard let near = strongest(stride(from: rough * (1 - reach), through: rough * (1 + reach), by: step).map({ lattice($0, strips) })),
               let fine = strongest((-20...20).map { lattice(near.pitch + step * Double($0) / 20, strips) }) else { return nil }
 
         // 最合拍的可能是真格距的一半、三分之一：格子正中间印着字；或者几排零件左右错开将近半格，
@@ -155,7 +166,7 @@ enum PartsSheetGrid {
         while true {
             tiles = spectra(bitmap, depth: Int(best.pitch * 12), pieces: nil)
             best = lattice(best.pitch, tiles)
-            guard let bigger = [(2.0, 0.5), (3.0, 0.5), (5.0, 0.75)].map({ (lattice(best.pitch * $0, tiles), $1) })
+            guard picked == nil, let bigger = [(2.0, 0.5), (3.0, 0.5), (5.0, 0.75)].map({ (lattice(best.pitch * $0, tiles), $1) })
                 .last(where: { $0.pitch < longest && $0.share(of: best) > $1 })?.0 else { break }
             best = bigger
         }
@@ -168,7 +179,6 @@ enum PartsSheetGrid {
         best = stride(from: -0.004, through: 0.004, by: finest).map { lattice(width * (1 + $0), tiles) }
             .max { $0.x.joined + $0.y.joined < $1.x.joined + $1.y.joined } ?? best
 
-        let perX = Double(w) / Double(bitmap.roi.width), perY = Double(h) / Double(bitmap.roi.height)
         return PartsGridCalibration(
             cellWidth: best.pitch / perX, cellHeight: best.pitch / perY,
             originX: Double(bitmap.roi.minX) + best.x.phase / perX,
