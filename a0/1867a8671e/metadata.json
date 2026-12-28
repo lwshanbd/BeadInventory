@@ -1,0 +1,31 @@
+{
+  "cli_version": "0.7.7",
+  "checkpoint_id": "a01867a8671e",
+  "strategy": "manual-commit",
+  "branch": "feat/box-select-parts",
+  "checkpoints_count": 3,
+  "files_touched": [
+    "BeadInventory/Localizable.xcstrings",
+    "BeadInventory/Models/PartsCellEdit.swift",
+    "BeadInventory/Views/PatternHighlight/Parts/PartsListStepView.swift",
+    "BeadInventory/Views/PatternHighlight/Parts/PartsSheetFlowView.swift",
+    "BeadInventoryTests/PartsCellEditTests.swift",
+    "BeadInventoryTests/PartsSheetGridTests.swift",
+    "CLAUDE.md"
+  ],
+  "sessions": [
+    {
+      "metadata": "/a0/1867a8671e/0/metadata.json",
+      "transcript": "/a0/1867a8671e/0/full.jsonl",
+      "content_hash": "/a0/1867a8671e/0/content_hash.txt",
+      "prompt": "/a0/1867a8671e/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 86,
+    "cache_creation_tokens": 188956,
+    "cache_read_tokens": 22203560,
+    "output_tokens": 76346,
+    "api_call_count": 39
+  }
+}
