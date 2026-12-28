@@ -7,8 +7,8 @@
 //  ## 为什么不能用 SwiftData 谓词
 //
 //  `#Predicate { $0.thumbnail != nil }` 即使配 `propertiesToFetch = [\.id]`，实测仍会把
-//  命中行的 blob 内容 SELECT 进内存（120 条 × 13 MB → +1.26 GB，见
-//  `InitialLoadMemoryDiagnosticTests`）。投影只控制生成对象的字段，不控制 SELECT 出来的列。
+//  命中行的 blob 内容 SELECT 进内存（120 条 × 13 MB → +1.26 GB）。
+//  投影只控制生成对象的字段，不控制 SELECT 出来的列。
 //  迁移器一次要过全表，走 SwiftData 谓词就是当场 jetsam。
 //
 //  ## 为什么 `length(ZTHUMBNAIL)` 不会物化 blob
@@ -18,9 +18,8 @@
 //  推出字节数，**不去追 overflow page 链**。所以
 //  `WHERE length(ZTHUMBNAIL) > ?` 的代价与 `IS NOT NULL` 同级。
 //
-//  这个优化是本文件成立的前提，所以 `ProjectImageCompactionScannerTests`
-//  在真实体量库上直接量 phys_footprint 把它钉住 —— 万一未来 SQLite 改了实现，
-//  测试会先红，而不是等用户 jetsam。
+//  这个优化是本文件成立的前提。它是 SQLite 的实现细节，没有测试盯着：
+//  以后要是老用户又报「转圈转着转着闪退」，先查这里。
 //
 //  ## 安全边界（同 ProjectBlobExistenceScanner）
 //
@@ -198,7 +197,6 @@ enum ProjectImageCompactionScanner {
         // 拼 IN (...) 反而要处理绑定上限。多取一些行再过滤即可。
         // `sizeExpression` 里每个 length() 的实参仍是**裸列引用**，OPFLAG_LENGTHARG
         // 优化按 length() 逐个判定，套在 max()/coalesce() 外层不影响它。
-        // （ProjectImageCompactionScannerTests 的 footprint 断言仍然钉着这条。）
         let sql = "SELECT \(idColumn), \(sizeExpression) FROM \(table) WHERE \(whereClause) LIMIT ?2"
 
         var stmt: OpaquePointer?

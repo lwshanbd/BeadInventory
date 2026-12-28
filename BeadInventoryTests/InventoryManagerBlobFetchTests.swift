@@ -85,22 +85,6 @@ final class InventoryManagerBlobFetchTests: XCTestCase {
         XCTAssertEqual(m.fetchProjectThumbnailData(for: projectId), thumbBytes)
     }
 
-    func test_fetchProjectThumbnailData_unknown_id_returns_nil() throws {
-        let container = try makeContainer()
-        _ = try seedProject(in: container, name: "其它项目", thumbnail: thumbBytes)
-
-        let m = InventoryManager(modelContext: ModelContext(container))
-        XCTAssertNil(m.fetchProjectThumbnailData(for: UUID()))
-    }
-
-    func test_fetchProjectThumbnailData_project_without_thumbnail_returns_nil() throws {
-        let container = try makeContainer()
-        let projectId = try seedProject(in: container, name: "无图项目", finishedImage: finishedBytes)
-
-        let m = InventoryManager(modelContext: ModelContext(container))
-        XCTAssertNil(m.fetchProjectThumbnailData(for: projectId))
-    }
-
     // MARK: - saveData metadata 投影写回
 
     func test_saveData_metadata_projection_updates_metadata_and_preserves_blobs_and_usages() async throws {

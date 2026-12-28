@@ -67,7 +67,7 @@ enum PaletteDeriver {
     /// bg 和 bgElev 校验——防止「对页面底达标、压在卡片上却不达标」（雾蓝海岸深色实测踩过）。
     static func neutrals(forBg bgHex: ColorHex, elevHex: ColorHex? = nil, isDark: Bool) -> DerivedNeutrals {
         let ref = isDark ? darkRef : lightRef
-        let refBg = hsb(fromHex: ref.bg)!   // 参考色为内部常量，必定合法（有 round-trip 单测钉住）
+        let refBg = hsb(fromHex: ref.bg)!   // 参考色为内部常量，必定合法
         assert(refBg.s > 0, "参考 bg 不能无饱和——satRatio 除法依赖它")
         let themeBg = hsb(fromHex: bgHex) ?? refBg
 
@@ -180,8 +180,8 @@ enum PaletteDeriver {
     /// Asset 里 Morandi/Semantic 的 dark 变体是「提亮」的（彩色文字需要），
     /// 但按钮/FAB/Hero 这类填充底如果也用提亮版，白字压上去对比不足、
     /// 整块在近黑页面上像发光贴片。填充场景改用本函数的加深版。
-    /// 注意：参数钳制按莫兰迪中饱和中亮度色调校；新增 Fill 色必须加进
-    /// PaletteDeriverTests 的白字对比单测（低饱和亮色输入可能达不到 4.5:1）。
+    /// 注意：参数钳制按莫兰迪中饱和中亮度色调校；新增 Fill 色要自己
+    /// 看一眼白字清不清楚（低饱和亮色输入可能达不到 4.5:1）。
     static func darkAccentFill(fromLightHex hexString: ColorHex) -> ColorHex {
         guard let c = hsb(fromHex: hexString) else {
             // 非法输入若原样返回，深色下渲染的恰是本函数要防的「发光浅色块」。

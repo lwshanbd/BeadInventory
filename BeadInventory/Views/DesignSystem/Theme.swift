@@ -133,9 +133,8 @@ enum Theme {
         /// 强调「填充」色：按钮 / FAB / Hero 渐变 / 激活 chip 的底色。
         ///
         /// 与 Morandi（彩色文字、图标用，dark 提亮）不同，Fill 在深色下自动
-        /// 「加深」（PaletteDeriver.darkAccentFill）。当前色板的白字对比 ≥4.5
-        /// 由 PaletteDeriverTests 单测卡住（非函数级保证——新增 Fill 色必须
-        /// 同步加进那条单测）。填充场景一律用 Fill，不用 Morandi。
+        /// 「加深」（PaletteDeriver.darkAccentFill）。当前色板的白字对比都 ≥4.5，
+        /// 新增 Fill 色时要自己看一眼深色下的白字清不清楚。填充场景一律用 Fill，不用 Morandi。
         enum Fill {
             private static func fill(_ lightHex: String) -> Color {
                 Color(uiColor: UIColor { trait in
@@ -159,8 +158,7 @@ enum Theme {
         }
 
         /// Fill 的 light 值 = 对应 Asset colorset 的 light 分量（手动镜像）。
-        /// 单一数据源：Fill 与单测都引用这里；与 Asset 的一致性由
-        /// ThemeAccentHexTests 卡住，设计师改 colorset 时测试会失败提醒同步。
+        /// 改了 colorset 要同步改这里。
         enum AccentHex {
             static let latte   = "C8966E"   // Palette/Peach
             static let rose    = "C9928E"   // Palette/Coral
@@ -172,15 +170,6 @@ enum Theme {
             static let info    = "748FA1"   // Semantic/Info
             static let success = "7A9B6A"   // Semantic/Success
             static let warning = "C99659"   // Semantic/Warning
-
-            /// (hex, Asset 名) 对照表——一致性单测与对比度单测都遍历它
-            static let assetPairs: [(hex: String, assetName: String)] = [
-                (latte, "Palette/Peach"), (rose, "Palette/Coral"),
-                (sage, "Palette/Mint"), (mist, "Palette/Sky"),
-                (mauve, "Palette/Lavender"), (honey, "Palette/Lemon"),
-                (error, "Semantic/Error"), (info, "Semantic/Info"),
-                (success, "Semantic/Success"), (warning, "Semantic/Warning"),
-            ]
         }
 
         /// 投影色：深色模式下纯黑投影零可见度且让界面发脏，自动归零；

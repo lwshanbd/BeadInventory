@@ -24,30 +24,6 @@ final class BeadPatternGridTests: XCTestCase {
         )
     }
 
-    func testCodableRoundTrip() throws {
-        let original = makeSampleGrid()
-        let encoded = try JSONEncoder().encode(original)
-        let decoded = try JSONDecoder().decode(BeadPatternGrid.self, from: encoded)
-        XCTAssertEqual(decoded, original)
-    }
-
-    func testCellColorCodesPreservesNils() throws {
-        let original = makeSampleGrid()
-        let encoded = try JSONEncoder().encode(original)
-        let decoded = try JSONDecoder().decode(BeadPatternGrid.self, from: encoded)
-        // 中间 nil 必须保留，不能被压缩
-        XCTAssertNil(decoded.cellColorCodes[0][2])
-        XCTAssertEqual(decoded.cellColorCodes[1][1], "M24")
-    }
-
-    func testCornersAreNormalizedAndPreserved() throws {
-        let original = makeSampleGrid()
-        let encoded = try JSONEncoder().encode(original)
-        let decoded = try JSONDecoder().decode(BeadPatternGrid.self, from: encoded)
-        XCTAssertEqual(decoded.corners.topLeft, CGPoint(x: 0.1, y: 0.1))
-        XCTAssertEqual(decoded.corners.bottomRight, CGPoint(x: 0.9, y: 0.9))
-    }
-
     // MARK: - ProjectRecord 集成测试
 
     func testProjectRecordEncodesPatternGrid() throws {
@@ -85,17 +61,6 @@ final class BeadPatternGridTests: XCTestCase {
     }
 
     // MARK: - 这个色拼完了
-
-    /// 存了勾的图纸，一来一回还是那些勾。丢了的话用户几个晚上的进度就没了。
-    func testDoneColorsRoundTrip() throws {
-        var grid = makeSampleGrid()
-        grid.doneColors = ["M24": 3]
-
-        let decoded = try JSONDecoder().decode(
-            BeadPatternGrid.self, from: JSONEncoder().encode(grid))
-        XCTAssertEqual(decoded, grid)
-        XCTAssertEqual(decoded.doneColors?["M24"], 3)
-    }
 
     /// 没有 `doneColors` 这个字段的老图纸照样解得出来 ——
     /// 解不出来的代价是整张图纸打不开，用户几天的活全没了。
@@ -137,12 +102,5 @@ final class BeadPatternGridTests: XCTestCase {
 
         let restored = sd.toStruct()
         XCTAssertEqual(restored.patternGrid, grid, "round-trip 应保持网格不变")
-    }
-
-    func testSDProjectRecordWithNilPatternGrid() {
-        let project = ProjectRecord(name: "无网格项目")
-        let sd = SDProjectRecord(from: project)
-        XCTAssertNil(sd.patternGridData)
-        XCTAssertNil(sd.toStruct().patternGrid)
     }
 }

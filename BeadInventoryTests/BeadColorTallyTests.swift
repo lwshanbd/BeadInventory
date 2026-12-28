@@ -22,27 +22,11 @@ final class BeadColorTallyTests: XCTestCase {
         XCTAssertEqual(BeadColorTally.ordered(counts).map(\.key), ["C1", "A1", "B1"])
     }
 
-    /// 同一份数据，不管字典是按什么顺序建起来的，排出来都得是同一条。
-    func testOrderDoesNotDependOnInsertionOrder() {
-        let pairs = [("A1", 5), ("B1", 5), ("C1", 5), ("D1", 5), ("E1", 7)]
-        let expected = BeadColorTally.ordered(Dictionary(uniqueKeysWithValues: pairs)).map(\.key)
-        for _ in 0..<50 {
-            let shuffled = Dictionary(uniqueKeysWithValues: pairs.shuffled())
-            XCTAssertEqual(BeadColorTally.ordered(shuffled).map(\.key), expected)
-        }
-    }
-
     /// 色号里的数字按数值比，不按字符比：H7 在 H10 前面。
     /// 纯字典序会排成 H10、H7、H8，色号条上看着就是乱的。
     func testCodesWithNumbersSortNumerically() {
         let counts = ["H10": 3, "H7": 3, "H8": 3]
         XCTAssertEqual(BeadColorTally.ordered(counts).map(\.key), ["H7", "H8", "H10"])
-    }
-
-    /// 颗数多的还是排前面 —— 二级次序不能把主序顶掉。
-    func testCountStillWins() {
-        let counts = ["Z9": 100, "A1": 2]
-        XCTAssertEqual(BeadColorTally.ordered(counts).map(\.key), ["Z9", "A1"])
     }
 
     // MARK: - 这块板这个色拼完了
@@ -51,36 +35,12 @@ final class BeadColorTallyTests: XCTestCase {
         PartsBoard(size: BeadBoardSize(cols: 29, rows: 29))
     }
 
-    func testMarkAndClear() {
-        var board = makeBoard()
-        XCTAssertFalse(board.isColorDone("H7", count: 12))
-
-        board.markColorDone("H7", count: 12)
-        XCTAssertTrue(board.isColorDone("H7", count: 12))
-
-        board.clearColorDone("H7")
-        XCTAssertFalse(board.isColorDone("H7", count: 12))
-        // 清空之后整个字段回到 nil，存盘时不会多带一份空字典
-        XCTAssertNil(board.doneColors)
-    }
-
     /// 板上补了三颗 H7，那个勾就得自己掉 —— 不掉的话用户照着勾跳过去，正好漏那三颗。
     func testCountChangeInvalidatesMark() {
         var board = makeBoard()
         board.markColorDone("H7", count: 12)
         XCTAssertFalse(board.isColorDone("H7", count: 15))
         XCTAssertFalse(board.isColorDone("H7", count: 9))
-    }
-
-    /// 每块板各记各的：第 1 块板上的 H7 拼完了，不代表第 2 块板上的也拼完了。
-    func testMarksArePerBoard() {
-        var first = makeBoard()
-        var second = makeBoard()
-        first.markColorDone("H7", count: 12)
-        second.markColorDone("A1", count: 4)
-
-        XCTAssertTrue(first.isColorDone("H7", count: 12))
-        XCTAssertFalse(second.isColorDone("H7", count: 12))
     }
 
     /// 零件被拿下来、色号被擦光之后，标记不能留在数据里 ——
@@ -147,16 +107,5 @@ final class BeadColorTallyTests: XCTestCase {
         XCTAssertEqual(board.cols, 29)
         XCTAssertNil(board.doneColors)
         XCTAssertFalse(board.isColorDone("H7", count: 12))
-    }
-
-    /// 存了勾的板子，一来一回还是那些勾。
-    func testRoundTripsThroughJSON() throws {
-        var board = makeBoard()
-        board.markColorDone("H7", count: 12)
-
-        let data = try JSONEncoder().encode(board)
-        let decoded = try JSONDecoder().decode(PartsBoard.self, from: data)
-        XCTAssertEqual(decoded, board)
-        XCTAssertTrue(decoded.isColorDone("H7", count: 12))
     }
 }

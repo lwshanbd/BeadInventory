@@ -2095,7 +2095,7 @@ class InventoryManager: ObservableObject {
             //
             // 不能用 SwiftData 的 `#Predicate { $0.blob != nil }`：哪怕 propertiesToFetch
             // 只投影 id，SwiftData 也会把命中行的 blob 内容 SELECT 进内存（实测 120 条
-            // × 10.5MB → +1.26GB，见 InitialLoadMemoryDiagnosticTests）。四个查询跑在每次
+            // × 10.5MB → +1.26GB）。四个查询跑在每次
             // 加载/refresh 里，真实体量库上进程峰值实测 5.7GB —— 真机被 jetsam 杀死，
             // 就是用户报的「转圈转着转着闪退」。SQLite 判 IS NOT NULL 只读记录头，零物化。
             //
@@ -5098,8 +5098,8 @@ class InventoryManager: ObservableObject {
         }
         let container = context.container
         // 全部挪到后台：旧实现的 4 个 `#Predicate { $0.blob != nil }` 查询在**主线程**上
-        // 会把命中行的 blob 内容物化进内存（实测 +1.26GB/120 条，见
-        // InitialLoadMemoryDiagnosticTests）—— 既是主线程停摆也是真机 jetsam 源。
+        // 会把命中行的 blob 内容物化进内存（实测 +1.26GB/120 条）
+        // —— 既是主线程停摆也是真机 jetsam 源。
         // 现在优先 raw SQLite 头部扫描（零物化），失败才回退 SwiftData 查询（后台 context）。
         // 调用方都不依赖集合同步更新（本就有 DispatchQueue.main.async 的先例），
         // 迟到的应用是 last-wins，与并发 refresh 的整份覆盖语义一致。
@@ -5857,7 +5857,7 @@ struct ProjectBlobExistence: Sendable {
 /// ## 为什么绕开 SwiftData
 ///
 /// `#Predicate { $0.thumbnail != nil }` + `propertiesToFetch = [\.id]` 看起来只取 id，
-/// 实测（InitialLoadMemoryDiagnosticTests，120 条 × 10.5MB 库）会把**每条命中行的 blob
+/// 实测（120 条 × 10.5MB 库）会把**每条命中行的 blob
 /// 内容整个 SELECT 进进程内存：+1.26GB**。四个存在性查询跑在每次首次加载和每次 refresh
 /// 里，真实体量库上进程峰值实测冲到 5.7GB —— 真机前台 jetsam 上限只有 ~1.2-2.5GB，
 /// 表现就是用户报的「转圈转着转着突然闪退」。

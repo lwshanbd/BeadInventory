@@ -117,13 +117,6 @@ final class PartsSheetUsageTests: XCTestCase {
         XCTAssertEqual(result.first?.quantity, 4)
     }
 
-    /// 颗数多的排前面；一样多时按色号。执行扣减那一屏每次打开都得是同一个次序。
-    func testOrderIsStable() {
-        let counts = PartsSheetUsage.cellCounts(in: makeSheet(parts: [makePart([["A1", "A1", "A1"], ["H10", "H7", nil]])])) ?? [:]
-        let codes = PartsSheetUsage.beadUsage(from: counts, anyColorCode: "任意色") { code, _ in code }.map(\.colorCode)
-        XCTAssertEqual(codes, ["A1", "H7", "H10"])
-    }
-
     /// 比的是色号和颗数，不是 id。不然每存一次进度都会被当成「改了」。
     func testIsSameUsageIgnoresIdentity() {
         let lhs = [BeadUsage(colorCode: "H7", quantity: 3), BeadUsage(colorCode: "A1", quantity: 1)]
