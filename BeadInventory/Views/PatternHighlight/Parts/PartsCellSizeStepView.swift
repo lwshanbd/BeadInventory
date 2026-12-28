@@ -857,21 +857,13 @@ struct PartsCellSizeStepView: View {
                         }
                         .disabled(estimating || calibration == nil || pitchLocked)
 
-                        HStack(spacing: Theme.Spacing.md) {
-                            Button {
-                                Task { await autoAlign() }
-                            } label: {
-                                Label("自动对齐", systemImage: "wand.and.stars").font(.footnote)
-                            }
-                            .disabled(estimating || pitchLocked)
-                            Button {
-                                enterPicking()
-                            } label: {
-                                Label("重新选择网格大小", systemImage: "square.dashed.inset.filled")
-                                    .font(.footnote)
-                            }
-                            .disabled(estimating || pitchLocked)
+                        // 窄一点的屏幕一行放不下，后一个的名字会被截断，那就排成两行
+                        ViewThatFits(in: .horizontal) {
+                            HStack(spacing: Theme.Spacing.md) { alignButtons }
+                            VStack(alignment: .leading, spacing: Theme.Spacing.md) { alignButtons }
                         }
+                        .font(.footnote)
+                        .disabled(estimating || pitchLocked)
                     }
                     .frame(maxWidth: .infinity, alignment: .topLeading)
                 }
@@ -943,6 +935,20 @@ struct PartsCellSizeStepView: View {
         }
         .padding()
         .background(.regularMaterial)
+    }
+
+    @ViewBuilder
+    private var alignButtons: some View {
+        Button {
+            Task { await autoAlign() }
+        } label: {
+            Label("自动对齐", systemImage: "wand.and.stars")
+        }
+        Button {
+            enterPicking()
+        } label: {
+            Label("重新选择网格大小", systemImage: "square.dashed.inset.filled")
+        }
     }
 
     /// 是不是最后一个要看的零件
