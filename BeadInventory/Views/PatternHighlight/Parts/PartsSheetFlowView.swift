@@ -1450,7 +1450,7 @@ struct PartsSheetFlowView: View {
     private func judgeColors(_ part: BeadPart) -> BeadPart? {
         let legendLabs = legendOnly ? PartsCellClassifier.legendLabs(legendColors) : nil
         return pages.work(for: part).flatMap {
-            PartsCellClassifier.reclassify(work: $0, part: part, palette: palette, onlyNear: legendLabs)
+            PartsCellClassifier.reclassify(work: $0, part: part, palette: palette, emptyHex: emptyHex, onlyNear: legendLabs)
         }
     }
 
@@ -1636,7 +1636,7 @@ struct PartsSheetFlowView: View {
             }
             return pending.map { part in
                 source.work(for: part).flatMap {
-                    PartsCellClassifier.reclassify(work: $0, part: part, palette: table, onlyNear: legendLabs)
+                    PartsCellClassifier.reclassify(work: $0, part: part, palette: table, emptyHex: base, onlyNear: legendLabs)
                 } ?? part
             }
         }.value

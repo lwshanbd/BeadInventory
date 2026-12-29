@@ -229,9 +229,10 @@ enum PartsCellClassifier {
             // 浅蓝底上的米白豆子、框里别的零件的豆子，都靠这个分清。
             if let mask = updated.maskCells {
                 for r in labs.indices {
-                    for c in labs[r].indices where mask[r][c] != BeadPart.maskBead { labs[r][c] = nil }
+                    for c in labs[r].indices where !BeadPart.isOwn(mask[r][c]) { labs[r][c] = nil }
                 }
-                enclosed.append(mask.map { $0.map { $0 == BeadPart.maskBead } })
+                let open = openBeads(bitmap: bitmap, part: updated, mask: mask, labs: labs, backgroundLab: backgroundLab, onlyNear: legendLabs)
+                enclosed.append(mask.indices.map { r in mask[r].indices.map { mask[r][$0] == BeadPart.maskBead || open[r][$0] } })
             } else {
                 enclosed.append(enclosedLightCells(bitmap: bitmap, part: updated, labs: labs,
                                                    backgroundLab: backgroundLab, onlyNear: legendLabs))
@@ -399,6 +400,20 @@ enum PartsCellClassifier {
         }
         if ringLight >= 4 && ringWalled * 2 > ringLight { return none }
         return result
+    }
+
+    /// 合并时归进来、还不知道有没有豆子的格子（`BeadPart.maskOpen`），哪些是豆子：颜色跟底色不同的，
+    /// 或者颜色像底色、但被线围死的。剩下的是镂空。
+    private static func openBeads(bitmap: PartsBitmap?, part: BeadPart, mask: [[Character]], labs: [[LabColor?]],
+                                  backgroundLab: LabColor?, onlyNear beads: [LabColor]?) -> [[Bool]] {
+        guard let backgroundLab, mask.contains(where: { $0.contains(BeadPart.maskOpen) }) else { return mask.map { $0.map { _ in false } } }
+        let walled = enclosedLightCells(bitmap: bitmap, part: part, labs: labs, backgroundLab: backgroundLab, onlyNear: beads)
+        return mask.indices.map { r in
+            mask[r].indices.map { c in
+                guard mask[r][c] == BeadPart.maskOpen, let lab = labs[r][c] else { return false }
+                return walled[r][c] || GridCellSampler.deltaE(lab, backgroundLab) > emptyDeltaE
+            }
+        }
     }
 
     /// 量出一个零件每一格的颜色，值是 `QuantizedRGB` 索引，**`-1` = 这一格没量到**。
@@ -681,6 +696,7 @@ enum PartsCellClassifier {
     ///
     /// - Parameter legendLabs: 限定了色号时传图例色（`legendLabs(_:)`），跟 `classify` 用同一份标准：
     ///   拿调色板里图上量到的颜色比的话，同一种镂空别处判成空，补判的这块会判成豆子。
+    /// - Parameter emptyHex: 底色，判合并时归进来的格子是不是镂空。调色板里不一定有「空」这一类
     /// - Returns: `nil` = 没有调色板可沿用，或者这一块的图根本没抠出来。
     ///   两种都得让调用方自己决定怎么跟用户说，不能在这儿默默返回一片空格子 ——
     ///   那跟「这块真的全是背景」在数据上分不开。
@@ -688,6 +704,7 @@ enum PartsCellClassifier {
         work: PartsWorkImage,
         part: BeadPart,
         palette: [PartsPaletteEntry],
+        emptyHex: String? = nil,
         onlyNear legendLabs: [LabColor]? = nil
     ) -> BeadPart? {
         let table: [(lab: LabColor, fill: PartCellFill)] = palette.compactMap { entry in
@@ -720,17 +737,23 @@ enum PartsCellClassifier {
             return best
         }
 
+        let mask = part.maskCells
+        let open = mask.map {
+            openBeads(bitmap: bitmap, part: part, mask: $0, labs: labs,
+                      backgroundLab: emptyHex.flatMap { GridCellSampler.lab(forHex: $0) } ?? emptyLab, onlyNear: legendLabs)
+        }
+
         // 一张图纸的量化色就那么几十上百种（是像素画），同一个量化色的答案必然相同 ——
         // 记一份就不用为每一格都把调色板扫一遍。
         var memo: [Int32: PartCellFill] = [:]
         var updated = part
         // 同 `classify`：格子整片重算，删过的标记跟着作废
         updated.deletedCells = part.cellsOfOtherParts
-        let mask = part.maskCells
         updated.cells = modes.indices.map { r in
             modes[r].indices.map { c -> PartCellFill in
                 let index = modes[r][c]
-                if let mask, mask[r][c] != BeadPart.maskBead { return .empty }
+                if let mask, !BeadPart.isOwn(mask[r][c]) { return .empty }
+                if mask?[r][c] == BeadPart.maskOpen, open?[r][c] != true { return .empty }
                 // 没量到的格子当空。这里跟 `classify` 第四趟对齐：它对 `nil` 的那一格
                 // 也是直接判空，两边不一致的话，同一张图纸上补判过的那块会长得不一样。
                 guard index >= 0 else { return .empty }

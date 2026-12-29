@@ -141,10 +141,10 @@ struct PartsListStepView: View {
     @State private var painted: Set<SheetCell> = []
     /// 这一笔是去掉格子。按落笔的那一格定：落在零件上就是去掉，落在外面就是补上
     @State private var erasing = false
-    /// 开始编辑格子时零件占的格子。那时就不是连成一块的，记成空的
-    @State private var wholeBefore: Set<SheetCell> = []
-    /// 开始编辑格子时能撤销几步。撤得比这还多，就是退回到编辑之前了
-    @State private var stepsBefore = 0
+    /// 这一笔的格子按哪个区、哪张网格编号。只在「编辑格子」时用
+    @State private var strokeGrid: (zone: PartsGridBlock, grid: PartsGridCalibration)?
+    /// 编辑格子时擦过的零件，擦之前是连成一块的样子。完成时擦断的分成两个
+    @State private var wholes: [UUID: Set<SheetCell>] = [:]
     /// 刚才那条线没把零件分开
     @State private var cutMissed = false
     /// 可能认错的地方，查看过的不再列
@@ -939,7 +939,7 @@ struct PartsListStepView: View {
                     tool = selecting ? .pan : .select
                     draftRect = nil
                 } label: {
-                    Label(selecting ? "结束框选" : "框选零件并分组",
+                    Label(selecting ? "结束框选" : "框选",
                           systemImage: selecting ? "xmark" : "rectangle.dashed")
                         .font(.footnote.weight(.medium))
                         .frame(maxWidth: .infinity)
@@ -958,7 +958,7 @@ struct PartsListStepView: View {
                     clearSelection()
                 }
             } label: {
-                Label(addingPart ? "暂不添加" : (gridsReady ? "补一个零件" : "有零件没框住？补一个"),
+                Label(addingPart ? "暂不添加" : (gridsReady ? "补零件" : "有零件没框住？补一个"),
                       systemImage: addingPart ? "xmark" : "plus.viewfinder")
                     .font(.footnote.weight(.medium))
                     .frame(maxWidth: .infinity)
@@ -966,6 +966,16 @@ struct PartsListStepView: View {
             .buttonStyle(.bordered)
             .tint(addingPart ? Theme.ColorToken.Morandi.honey : nil)
             .disabled(gridsReady && !surveyed)
+            if gridsReady, !selecting, !addingPart {
+                Button(action: beginPainting) {
+                    Label("编辑格子", systemImage: "square.grid.3x3")
+                        .font(.footnote.weight(.medium))
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+                // 图纸不在这台设备上时看不见格子，添了也判不了颜色
+                .disabled(!surveyed || work == nil)
+            }
         }
         .lineLimit(1)
 
@@ -1046,19 +1056,12 @@ struct PartsListStepView: View {
             .disabled(plan == nil && !canMergeBoxes)
 
             Button {
-                if onGrid { beginEditing(.cut) } else { splitSelected() }
+                if onGrid { beginCutting() } else { splitSelected() }
             } label: {
                 Label("拆分", systemImage: "square.split.2x1").frame(maxWidth: .infinity)
             }
             .buttonStyle(.bordered)
             .disabled(single?.pageIndex != page || splitting)
-
-            Button { beginEditing(.paint) } label: {
-                Label("编辑格子", systemImage: "square.grid.3x3").frame(maxWidth: .infinity)
-            }
-            .buttonStyle(.bordered)
-            // 图纸不在这台设备上时看不见格子，添了也判不了颜色
-            .disabled(!onGrid || work == nil)
         }
         .font(.footnote)
         .lineLimit(1)
@@ -1234,8 +1237,7 @@ struct PartsListStepView: View {
         // 分组撤掉了，这一批就还没处理过，再框是往里加
         selectionHandled = false
         selection.formIntersection(last.map(\.id))
-        if editingCells, editing == nil { tool = .pan }
-        if editingCells, history.count < stepsBefore { rememberWhole() }
+        if tool == .cut, editing == nil { tool = .pan }
         cutMissed = false
         onPersist()
     }
@@ -1263,10 +1265,12 @@ struct PartsListStepView: View {
 
     /// 让零件正好占住这几格
     /// - Parameter place: 新零件压在哪张网格上
-    private func reshape(_ part: BeadPart, to cells: Set<SheetCell>, in zone: PartsGridBlock, place: PartsGridCalibration? = nil) {
+    /// - Parameter open: 其中还不知道有没有豆子的
+    private func reshape(_ part: BeadPart, to cells: Set<SheetCell>, in zone: PartsGridBlock, place: PartsGridCalibration? = nil,
+                         open: Set<SheetCell> = []) {
         guard let grid = zone.calibration else { return }
         let isNew = !parts.contains { $0.id == part.id }
-        let next = PartsCellEdit.assign(cells, to: part, in: parts, on: grid, place: place, judge: judge)
+        let next = PartsCellEdit.assign(cells, to: part, in: parts, on: grid, place: place, open: open, judge: judge)
         parts = isNew ? Self.ordered(next, inserting: [part.id]) : next
         surveys.wrappedValue[zone.id]?.removed.subtract(cells)
     }
@@ -1294,7 +1298,7 @@ struct PartsListStepView: View {
             return
         }
         let target = largest(selection) ?? newPart(from: source(of: plan.merged, on: grid))
-        reshape(target, to: plan.merged.cells, in: plan.zone, place: plan.merged.grid)
+        reshape(target, to: plan.merged.cells, in: plan.zone, place: plan.merged.grid, open: plan.merged.open)
         selection = [target.id]
         boxed = nil
         // 这一块合好了，再框就是下一块
@@ -1307,19 +1311,24 @@ struct PartsListStepView: View {
         selection.count == 1 ? parts.first { selection.contains($0.id) } : nil
     }
 
-    private func beginEditing(_ kind: Tool) {
+    private func beginCutting() {
         guard let part = editing else { return }
         boxed = nil
         cutMissed = false
-        rememberWhole()
-        tool = kind
+        tool = .cut
         focus(on: part.bounds, in: canvasSize)
     }
 
-    private func rememberWhole() {
-        let cells = Set(editing.flatMap { shape(of: $0)?.cells } ?? [])
-        wholeBefore = PartsCellEdit.pieces(of: cells).count == 1 ? cells : []
-        stepsBefore = history.count
+    /// 整张图上点哪格改哪格，不用一个零件一个零件地进出。选了一个零件就先对准它，补的格子都归它
+    private func beginPainting() {
+        let part = editing.flatMap { $0.pageIndex == page && shape(of: $0)?.zone != nil ? $0 : nil }
+        clearSelection()
+        wholes = [:]
+        tool = .paint
+        if let part {
+            selection = [part.id]
+            focus(on: part.bounds, in: canvasSize)
+        }
     }
 
     private func endEditing() {
@@ -1337,8 +1346,14 @@ struct PartsListStepView: View {
     /// 开始编辑时就是断开的，整个都不动，多半是用户自己合并的，要分开就用「拆分」。
     /// 新补上的格子没挨着零件也不拆：用户说了是这个零件的。漏擦的一两格也留在原来的零件里。
     private func separateErased() {
-        guard let part = editing, let shape = shape(of: part), let zone = shape.zone else { return }
-        let pieces = PartsCellEdit.pieces(of: Set(shape.cells)).filter { $0.count > 2 && !$0.isDisjoint(with: wholeBefore) }
+        for (id, whole) in wholes { parts.first { $0.id == id }.map { separate($0, whole: whole) } }
+        wholes = [:]
+    }
+
+    /// - Parameter whole: 擦之前的样子，那时就不是连成一块的是空的
+    private func separate(_ part: BeadPart, whole: Set<SheetCell>) {
+        guard let shape = shape(of: part), let zone = shape.zone else { return }
+        let pieces = PartsCellEdit.pieces(of: Set(shape.cells)).filter { $0.count > 2 && !$0.isDisjoint(with: whole) }
         guard pieces.count > 1 else { return }
         remember()
         for piece in pieces.dropFirst() { reshape(newPart(from: part), to: piece, in: zone, place: shape.grid) }
@@ -1374,31 +1389,44 @@ struct PartsListStepView: View {
 
     /// 正在改的零件那一圈的格线，和这一笔划过的地方
     private func cellEditOverlay(_ transform: PartsCanvasTransform) -> some View {
-        Canvas { context, _ in
-            guard let part = editing, let grid = shape(of: part)?.grid else { return }
+        Canvas { context, size in
             if tool == .paint {
-                // 零件外面的空白没有格线，看不出要补的是哪一格
-                let first = grid.cell(at: CGPoint(x: part.bounds.minX, y: part.bounds.minY))
-                let last = SheetCell(row: first.row + part.rows, col: first.col + part.cols)
-                let area = grid.rect(from: SheetCell(row: first.row - 6, col: first.col - 6),
-                                     to: SheetCell(row: last.row + 6, col: last.col + 6))
-                var lines = Path()
-                for x in stride(from: area.minX, through: area.maxX + grid.cellWidth / 2, by: grid.cellWidth) {
-                    lines.addLines([CGPoint(x: x, y: area.minY), CGPoint(x: x, y: area.maxY)])
-                }
-                for y in stride(from: area.minY, through: area.maxY + grid.cellHeight / 2, by: grid.cellHeight) {
-                    lines.addLines([CGPoint(x: area.minX, y: y), CGPoint(x: area.maxX, y: y)])
-                }
-                context.stroke(lines.applying(transform.affine), with: .color(.cyan.opacity(0.5)), lineWidth: 0.5)
-                let touched = Path { path in
-                    for cell in painted { path.addRect(grid.rect(from: cell, to: cell)) }
-                }
-                context.fill(touched.applying(transform.affine), with: .color(erasing ? .white.opacity(0.7) : .orange.opacity(0.7)))
+                drawGrids(in: context, size: size, transform: transform)
             } else if stroke.count > 1 {
                 context.stroke(Path { $0.addLines(stroke) }, with: .color(.red),
                                style: StrokeStyle(lineWidth: 3, lineCap: .round, lineJoin: .round))
             }
         }
+    }
+
+    /// 屏幕上看得到的零件铺上颜色，连同外面一圈画上格线，再画这一笔划过的地方。格子太小时不画线，只会糊成一片
+    private func drawGrids(in context: GraphicsContext, size: CGSize, transform: PartsCanvasTransform) {
+        var lines = Path(), owned = Path()
+        for part in parts where part.pageIndex == page {
+            guard let shape = shape(of: part), let grid = shape.grid else { continue }
+            let area = part.bounds.insetBy(dx: -2 * grid.cellWidth, dy: -2 * grid.cellHeight)
+            guard transform.screenRect(area).intersects(CGRect(origin: .zero, size: size)) else { continue }
+            owned.addPath(shape.fill)
+            guard cellWidth(grid, transform) >= 6 else { continue }
+            for x in stride(from: area.minX, through: area.maxX + grid.cellWidth / 2, by: grid.cellWidth) {
+                lines.addLines([CGPoint(x: x, y: area.minY), CGPoint(x: x, y: area.maxY)])
+            }
+            for y in stride(from: area.minY, through: area.maxY + grid.cellHeight / 2, by: grid.cellHeight) {
+                lines.addLines([CGPoint(x: area.minX, y: y), CGPoint(x: area.maxX, y: y)])
+            }
+        }
+        // 归了零件的都铺上颜色，没铺到的就是漏的，多铺的就是多认的，扫一眼就能找到。只描边的话，漏一两格看不出来
+        context.fill(owned.applying(transform.affine), with: .color(.orange.opacity(0.45)))
+        context.stroke(lines.applying(transform.affine), with: .color(.cyan.opacity(0.5)), lineWidth: 0.5)
+        guard let grid = strokeGrid?.grid else { return }
+        let touched = Path { path in
+            for cell in painted { path.addRect(grid.rect(from: cell, to: cell)) }
+        }
+        context.fill(touched.applying(transform.affine), with: .color(erasing ? .white.opacity(0.7) : .orange.opacity(0.7)))
+    }
+
+    private func cellWidth(_ grid: PartsGridCalibration, _ transform: PartsCanvasTransform) -> CGFloat {
+        transform.screenRect(CGRect(x: 0, y: 0, width: grid.cellWidth, height: grid.cellHeight)).width
     }
 
     /// 单指划，双指缩放。不用外面那套 SwiftUI 手势：捏合时先落下的那根手指会先划出一笔，
@@ -1425,17 +1453,14 @@ struct PartsListStepView: View {
     private func strokeBegan(at point: CGPoint, transform: PartsCanvasTransform) {
         stroke = [point]
         cutMissed = false
-        guard tool == .paint, let shape = editing.flatMap(shape(of:)), let grid = shape.grid else { return }
-        let cell = grid.cell(at: transform.normalized(point))
-        erasing = shape.cells.contains(cell)
-        painted = [cell]
+        if tool == .paint { paintBegan(at: transform.normalized(point), transform: transform) }
     }
 
     private func strokeMoved(by offset: CGSize, transform: PartsCanvasTransform) {
         guard let start = stroke.first, let last = stroke.last else { return }
         let point = CGPoint(x: start.x + offset.width, y: start.y + offset.height)
         stroke.append(point)
-        guard tool == .paint, let grid = editing.flatMap(shape(of:))?.grid else { return }
+        guard tool == .paint, let grid = strokeGrid?.grid else { return }
         // 手指快的时候两次回调隔着好几格，中间的也要算
         let steps = max(1, Int(hypot(point.x - last.x, point.y - last.y) / 4))
         for i in 1...steps {
@@ -1449,21 +1474,12 @@ struct PartsListStepView: View {
         let line = stroke.map(transform.normalized), touched = painted
         stroke = []
         painted = []
-        guard let part = editing, let shape = shape(of: part), let zone = shape.zone, let grid = shape.grid else { return }
-        let own = Set(shape.cells)
-        guard tool == .cut else {
-            // 图外面的不能算：判色时按外框在图上占的那一块切格子，外框伸出去，整个零件都会切歪
-            let cells = erasing ? own.subtracting(touched) : own.union(touched.filter { roi.contains(grid.center(of: $0)) })
-            guard cells != own else { return }
-            remember()
-            if erasing { surveys.wrappedValue[zone.id]?.removed.formUnion(own.intersection(touched)) }
-            reshape(part, to: cells, in: zone)
-            if cells.isEmpty {
-                endEditing()
-                clearSelection()
-            }
+        if tool == .paint {
+            paintEnded(touched)
             return
         }
+        guard let part = editing, let shape = shape(of: part), let zone = shape.zone, let grid = shape.grid else { return }
+        let own = Set(shape.cells)
         guard let pieces = PartsCellEdit.split(own, along: line, ownGrid: grid) else {
             cutMissed = true
             return
@@ -1473,6 +1489,73 @@ struct PartsListStepView: View {
         for piece in pieces.dropFirst() { reshape(newPart(from: part), to: piece, in: zone, place: grid) }
         endEditing()
         clearSelection()
+    }
+
+    /// 按落笔的那一格定：落在哪个零件上就是擦，落在空白处就是补。格子按那个零件自己的网格算，附近没有零件就按区的
+    private func paintBegan(at point: CGPoint, transform: PartsCanvasTransform) {
+        strokeGrid = nil
+        let near = parts.filter { $0.pageIndex == page }.compactMap { part -> (shape: PartShape, zone: PartsGridBlock, grid: PartsGridCalibration)? in
+            guard let shape = shape(of: part), let zone = shape.zone, let grid = shape.grid,
+                  part.bounds.insetBy(dx: -grid.cellWidth, dy: -grid.cellHeight).contains(point) else { return nil }
+            return (shape, zone, grid)
+        }
+        let hit = near.first { $0.shape.cells.contains($0.grid.cell(at: point)) }
+        let beside = near.first { !PartsCellEdit.around($0.grid.cell(at: point)).isDisjoint(with: $0.shape.cells) }
+        let home = (hit ?? beside).map { ($0.zone, $0.grid) } ?? zone(at: point).flatMap { zone in
+            zone.calibration.map { (zone, surveys.wrappedValue[zone.id]?.grid(at: $0.cell(at: point)) ?? $0) }
+        }
+        guard let home else { return }
+        // 格子小得点不准：先放大到这里，不改
+        guard cellWidth(home.1, transform) >= 12 else {
+            let side = CGSize(width: home.1.cellWidth * 10, height: home.1.cellHeight * 10)
+            focus(on: CGRect(x: point.x - side.width, y: point.y - side.height, width: side.width * 2, height: side.height * 2), in: canvasSize)
+            return
+        }
+        strokeGrid = (home.0, home.1)
+        erasing = hit != nil
+        painted = [home.1.cell(at: point)]
+    }
+
+    private func paintEnded(_ touched: Set<SheetCell>) {
+        guard let (zone, grid) = strokeGrid, !touched.isEmpty else { return }
+        strokeGrid = nil
+        let centers = touched.map(grid.center(of:)).filter(roi.contains)
+        /// 这一笔碰到的格子，换成那个零件自己的编号
+        func touchedCells(on own: PartsGridCalibration) -> Set<SheetCell> { Set(centers.map(own.cell(at:))) }
+        let near = parts.filter { $0.pageIndex == page }.compactMap { part -> (part: BeadPart, cells: Set<SheetCell>, zone: PartsGridBlock, grid: PartsGridCalibration)? in
+            guard let shape = shape(of: part), let zone = shape.zone, let own = shape.grid else { return nil }
+            let reach = part.bounds.insetBy(dx: -own.cellWidth, dy: -own.cellHeight)
+            return centers.contains(where: reach.contains) ? (part, Set(shape.cells), zone, own) : nil
+        }
+        if erasing {
+            let hit = near.filter { !$0.cells.isDisjoint(with: touchedCells(on: $0.grid)) }
+            guard !hit.isEmpty else { return }
+            remember()
+            for (part, cells, zone, own) in hit {
+                let gone = touchedCells(on: own).intersection(cells)
+                if wholes[part.id] == nil { wholes[part.id] = PartsCellEdit.pieces(of: cells).count == 1 ? cells : [] }
+                surveys.wrappedValue[zone.id]?.removed.formUnion(gone)
+                // 前面的零件可能刚改过，按 id 取现在的
+                if let now = parts.first(where: { $0.id == part.id }) { reshape(now, to: cells.subtracting(gone), in: zone) }
+            }
+        } else {
+            // 已经是别的零件的格子不动，只补空白的
+            let free = Set(centers.filter { center in !near.contains { $0.cells.contains($0.grid.cell(at: center)) } }.map(grid.cell(at:)))
+            guard !free.isEmpty else { return }
+            /// 挨着几条边。归给挨得最多的零件，谁都不挨着就是新零件
+            func contact(_ cells: Set<SheetCell>, _ own: PartsGridCalibration) -> Int {
+                free.reduce(0) { $0 + PartsCellEdit.around(own.cell(at: grid.center(of: $1))).intersection(cells).count }
+            }
+            remember()
+            if let part = editing, let own = shape(of: part), let home = own.grid, let zone = own.zone {
+                reshape(part, to: Set(own.cells).union(free.map { home.cell(at: grid.center(of: $0)) }), in: zone)
+            } else if let best = near.map({ (it: $0, contact: contact($0.cells, $0.grid)) }).filter({ $0.contact > 0 }).max(by: { $0.contact < $1.contact })?.it {
+                reshape(best.part, to: best.cells.union(free.map { best.grid.cell(at: grid.center(of: $0)) }), in: best.zone)
+            } else {
+                reshape(newPart(from: nil), to: free, in: zone, place: grid)
+            }
+        }
+        onPersist()
     }
 
     // MARK: - 可能认错的地方
@@ -1570,10 +1653,10 @@ struct PartsListStepView: View {
             let onPage = parts.filter { $0.pageIndex == page }, inside = cells(in: inImage, of: zone)
             let covered = PartsCellEdit.covered(by: inside, in: onPage, on: grid)
             let box = PartsCellEdit.framed(inside, covering: covered, in: onPage, on: grid)
-            let merged = PartsCellEdit.combined(covered, boxed: box, in: onPage, on: grid, sheet: surveys.wrappedValue[zone.id])
+            let merged = PartsCellEdit.combined(covered, boxed: box, in: onPage, on: grid, sheet: surveys.wrappedValue[zone.id], drawn: true)
             let target = largest(covered) ?? newPart(from: source(of: merged, on: grid))
             remember()
-            reshape(target, to: merged.cells, in: zone, place: merged.grid)
+            reshape(target, to: merged.cells, in: zone, place: merged.grid, open: merged.open)
             selection = [target.id]
             selectionHandled = true
             lastTappedOnImage = target.id

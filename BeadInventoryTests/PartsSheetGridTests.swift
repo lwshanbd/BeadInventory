@@ -129,6 +129,41 @@ final class PartsSheetGridTests: XCTestCase {
         for (i, part) in zip(drawn, found) { XCTAssertEqual(part.beadMask, Array(repeating: "111", count: i == 65 ? 3 : 2)) }
     }
 
+    /// 浅蓝底上的深灰「任意色」，颜色正好是底色压暗一半，又不印色号，以前整圈被当成阴影。
+    /// 圆环里面有渐变的阴影，右边还有一条方框线穿过两个零件之间，都不能算豆子。
+    func testGrayBeadsAreNotShadows() throws {
+        let side = 24.0, art = ["GGGG.AA", "G..G.AA", "G..G.AA", "GGGG.AA"], format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let size = CGSize(width: 11 * side, height: 8 * side)
+        let image = UIGraphicsImageRenderer(size: size, format: format).image { context in
+            UIColor(red: 0.847, green: 0.95, blue: 0.965, alpha: 1).setFill()
+            context.fill(CGRect(origin: .zero, size: size))
+            let shadow = CGGradient(colorsSpace: nil, colors: [UIColor(white: 0, alpha: 0.5).cgColor, UIColor.clear.cgColor] as CFArray, locations: nil)!
+            context.cgContext.saveGState()
+            context.cgContext.clip(to: CGRect(x: 3 * side, y: 3 * side, width: 2 * side, height: 2 * side))
+            context.cgContext.drawLinearGradient(shadow, start: CGPoint(x: 3 * side, y: 0), end: CGPoint(x: 5 * side, y: 0), options: [])
+            context.cgContext.restoreGState()
+            UIColor(red: 0.32, green: 0.64, blue: 0.92, alpha: 1).setFill()
+            context.fill(CGRect(x: 6 * side + 7, y: 0, width: 9, height: size.height))
+            for (r, row) in art.enumerated() {
+                for (c, mark) in row.enumerated() where mark != "." {
+                    let rect = CGRect(x: Double(c + 2) * side, y: Double(r + 2) * side, width: side, height: side)
+                    (mark == "G" ? UIColor(red: 0.45, green: 0.49, blue: 0.486, alpha: 1) : UIColor(red: 0.68, green: 0.99, blue: 1, alpha: 1)).setFill()
+                    context.fill(rect)
+                    UIColor.black.setStroke()
+                    context.cgContext.stroke(rect, width: 1.5)
+                    guard mark == "A" else { continue }
+                    ("A" as NSString).draw(at: CGPoint(x: rect.minX + 8, y: rect.minY + 6), withAttributes: [.font: UIFont.systemFont(ofSize: 10)])
+                }
+            }
+        }
+        let work = PartsWorkImage.whole(try XCTUnwrap(image.jpegData(compressionQuality: 0.8).flatMap(UIImage.init)))
+        let whole = CGRect(x: 0, y: 0, width: 1, height: 1)
+        let grid = PartsGridCalibration(cellWidth: 1 / 11, cellHeight: 1 / 8, originX: 0, originY: 0)
+        let found = PartsSheetGrid.extract(work: work, block: PartsGridBlock(rect: whole, calibration: grid), within: whole, page: 0).parts
+        XCTAssertEqual(found.sorted { $0.bounds.minX < $1.bounds.minX }.map(\.beadMask), [["1111", "1001", "1001", "1111"], ["11", "11", "11", "11"]])
+    }
+
     /// 有的图纸空白处也印满浅色格线。以前会把空白当成豆子，圈上面一半，连下面没圈的也选上了；黑豆子反而成了底色。
     /// 第二张是深色底，浅豆子排得很密，圈的边上几乎全是豆子，不能反过来把它们当成空白。
     func testBlankCellsWithLinesAreNotBeads() {

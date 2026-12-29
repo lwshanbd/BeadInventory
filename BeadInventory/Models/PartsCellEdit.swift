@@ -96,7 +96,7 @@ enum PartsCellEdit {
 
     // MARK: - 框选
 
-    /// 框住了大半的零件，「补一个零件」用。框选是清单页自己按画好的轮廓算的（`partsBoxed`），也是一半以上，要改一起改。
+    /// 框住了大半的零件，「补零件」用。框选是清单页自己按画好的轮廓算的（`partsBoxed`），也是一半以上，要改一起改。
     static func covered(by boxed: Set<SheetCell>, in parts: [BeadPart], on grid: PartsGridCalibration) -> Set<UUID> {
         Set(parts.filter { part in
             guard let own = cells(of: part, on: grid) else { return false }
@@ -104,7 +104,7 @@ enum PartsCellEdit {
         }.map(\.id))
     }
 
-    /// 「补一个零件」拖的框，去掉蹭到的旁边零件。补的是漏认的，框边压到邻居一两列是手没画准，
+    /// 「补零件」拖的框，去掉蹭到的旁边零件。补的是漏认的，框边压到邻居一两列是手没画准，
     /// 不是要从它身上分一块。框里大半都是别的零件的格子，才是要把这一块分出来，那就原样返回。
     /// - Parameter covered: 框住大半的零件，它们整个算进来
     static func framed(_ box: Set<SheetCell>, covering covered: Set<UUID>, in parts: [BeadPart], on grid: PartsGridCalibration) -> Set<SheetCell> {
@@ -114,12 +114,15 @@ enum PartsCellEdit {
 
     /// 选中的零件和框住的格子合成一个零件，该占哪几格。
     ///
+    /// - 选了几个零件：外框里的格子全部算进来，不只是认出来的那些。空着的可能是镂空，也可能是没认出来的豆子，
+    ///   这里不猜，判色时再逐格看颜色。以前只收认出来的，漏掉的那几格用户很难补回去；
     /// - 选了零件：它们整个算进来，再加上框里漏认的。旁边的零件只被框进来一点，不动它：方框绕不开旁边的零件。
     ///   用户擦掉、删掉的格子不算漏认的；
     /// - 一个零件都没选上：框的是漏认的零件，就取漏认的那些；框的是某个零件的一部分，就把那一部分分出来；
     /// - 框里什么都没认出来：用户说这里是零件，那就整框都算。
+    /// - Parameter drawn: `boxed` 是用户亲手画的框（「补零件」）。里面没有漏认的，也要把框里的格子算进来，不能没反应
     static func combined(_ selected: Set<UUID>, boxed: Set<SheetCell>, in parts: [BeadPart],
-                         on grid: PartsGridCalibration, sheet: PartsSheetCells?) -> Combined {
+                         on grid: PartsGridCalibration, sheet: PartsSheetCells?, drawn: Bool = false) -> Combined {
         let chosen = parts.filter { selected.contains($0.id) }, others = parts.filter { !selected.contains($0.id) }
         // 几块的起点可能错开得不一样，都压到最大的那块的网格上
         let sizes = chosen.map { ($0, cells(of: $0, on: grid)?.count ?? 0) }
@@ -130,8 +133,16 @@ enum PartsCellEdit {
                 Set(candidates.filter { sheet?.looksMissed($0) == true }.map { renumbered($0, from: sheet?.grid(at: $0) ?? grid, to: place) })
                     .subtracting(taken)
             }
-            let whole = bridged(own.union(clumps(missed(boxed), around: own)), missed: missed)
-            return Combined(cells: whole, grid: place, added: whole.subtracting(own))
+            func moved(_ cells: Set<SheetCell>) -> Set<SheetCell> {
+                Set(cells.map { renumbered($0, from: sheet?.grid(at: $0) ?? grid, to: place) })
+            }
+            let known = bridged(own.union(clumps(missed(boxed), around: own)), missed: missed)
+            var open = chosen.count > 1 ? framed(known) : []
+            if drawn, open.isEmpty, known == own { open = moved(boxed) }
+            // 没选中的零件不动。擦掉过的照样收：用户要的是整片，收多了在判色时会认成空白，收漏了很难补
+            open.subtract(known.union(taken))
+            let whole = known.union(open)
+            return Combined(cells: whole, grid: place, added: whole.subtracting(own), open: open)
         }
         let taken = union(of: others, on: grid), missed = boxed.filter { sheet?.looksFilled($0) == true }.subtracting(taken)
         let inside = boxed.intersection(taken)
@@ -148,6 +159,8 @@ enum PartsCellEdit {
         let grid: PartsGridCalibration
         /// 其中不是选中的零件本来就有的
         let added: Set<SheetCell>
+        /// `added` 里还不知道有没有豆子的，见 `BeadPart.maskOpen`
+        var open: Set<SheetCell> = []
     }
 
     private static func union(of parts: [BeadPart], on grid: PartsGridCalibration, numberedOn place: PartsGridCalibration? = nil) -> Set<SheetCell> {
@@ -161,10 +174,16 @@ enum PartsCellEdit {
         }.reduce(into: []) { $0.formUnion($1) }
     }
 
+    /// 外框里的每一格
+    private static func framed(_ cells: Set<SheetCell>) -> Set<SheetCell> {
+        guard let box = Box(cells) else { return [] }
+        return Set((box.first.row...box.last.row).flatMap { r in (box.first.col...box.last.col).map { SheetCell(row: r, col: $0) } })
+    }
+
     /// 选中的几块之间还夹着漏认的格子时一起补上，不然合起来还是断的
     private static func bridged(_ cells: Set<SheetCell>, missed: (Set<SheetCell>) -> Set<SheetCell>) -> Set<SheetCell> {
         guard let box = Box(cells) else { return cells }
-        let between = missed(Set((box.first.row...box.last.row).flatMap { r in (box.first.col...box.last.col).map { SheetCell(row: r, col: $0) } }))
+        let between = missed(framed(cells))
         var result = cells, reached = Array(cells)
         while let cell = reached.popLast() {
             for next in cell.neighbors where box.contains(next) && between.contains(next) && result.insert(next).inserted { reached.append(next) }
@@ -325,6 +344,9 @@ enum PartsCellEdit {
         return side(a, b, c) != side(a, b, d) && side(c, d, a) != side(c, d, b)
     }
 
+    /// 上下左右四格
+    static func around(_ cell: SheetCell) -> Set<SheetCell> { Set(cell.neighbors) }
+
     /// 连在一起的算一块，从大到小
     static func pieces(of cells: Set<SheetCell>) -> [Set<SheetCell>] { pieces(of: cells, cut: []) }
 
@@ -351,13 +373,15 @@ enum PartsCellEdit {
     /// 别的零件占着的格子拿过来，一格都不剩的零件去掉。
     /// - Parameters:
     ///   - place: 新零件压在哪张网格上（见 `PartsSheetCells.grid(for:)`）。清单里已有的零件用它自己的
+    ///   - open: `cells` 里还不知道有没有豆子的，见 `BeadPart.maskOpen`
     ///   - judge: 判过色的零件添了新格子，给它们判颜色。判不了时返回 nil：这个零件的颜色全部清掉，
     ///     核对过的也在内，等下次整个重判
     static func assign(_ cells: Set<SheetCell>, to part: BeadPart, in parts: [BeadPart], on grid: PartsGridCalibration,
-                       place: PartsGridCalibration? = nil, judge: (BeadPart) -> BeadPart? = { _ in nil }) -> [BeadPart] {
+                       place: PartsGridCalibration? = nil, open: Set<SheetCell> = [],
+                       judge: (BeadPart) -> BeadPart? = { _ in nil }) -> [BeadPart] {
         guard !cells.isEmpty else { return parts.filter { $0.id != part.id } }
         let home = Self.grid(of: part, in: grid) ?? place ?? grid
-        var known = colors(of: part, on: grid)
+        var known = colors(of: part, on: grid), open = open.union(undecided(in: part, on: grid))
         var changed = part.gridRect ?? .null
         var result: [BeadPart] = []
         for other in parts where other.id != part.id {
@@ -370,23 +394,33 @@ enum PartsCellEdit {
                 result.append(other)
                 continue
             }
-            let theirs = colors(of: other, on: grid)
+            let theirs = colors(of: other, on: grid), theirOpen = undecided(in: other, on: grid)
             for cell in taken {
                 let here = renumbered(cell, from: theirHome, to: home)
                 if let color = theirs[cell], known[here] == nil || known[here] == .deleted { known[here] = color }
+                if theirOpen.contains(cell) { open.insert(here) }
             }
             changed = changed.union(other.bounds)
             let left = own.subtracting(taken)
             guard !left.isEmpty else { continue }
-            result.append(shaped(other, as: left, known: theirs, on: theirHome, judge: judge))
+            result.append(shaped(other, as: left, open: theirOpen, known: theirs, on: theirHome, judge: judge))
         }
-        let updated = shaped(part, as: cells, known: known, on: home, judge: judge)
+        let updated = shaped(part, as: cells, open: open, known: known, on: home, judge: judge)
         // 在清单里的位置不变。前面的零件可能被拿空、去掉，下标会变，所以插到它后面第一个还在的零件前面
         let after = parts.firstIndex { $0.id == part.id }.map { parts[($0 + 1)...].map(\.id) } ?? []
         let live = Set(result.map(\.id))
         let index = after.first(where: live.contains).flatMap { id in result.firstIndex { $0.id == id } } ?? result.count
         result.insert(updated, at: index)
         return marked(result, page: part.pageIndex, around: changed.union(updated.bounds), on: grid)
+    }
+
+    /// 零件的格子里，还不知道有没有豆子的。判过色、判成空的不算它的格子，用户再补上就是认定的豆子
+    private static func undecided(in part: BeadPart, on grid: PartsGridCalibration) -> Set<SheetCell> {
+        guard let corner = corner(of: part, on: grid), let mask = part.maskCells, let own = cells(of: part, on: grid) else { return [] }
+        return own.filter { cell in
+            let r = cell.row - corner.row, c = cell.col - corner.col
+            return mask.indices.contains(r) && mask[r].indices.contains(c) && mask[r][c] == BeadPart.maskOpen
+        }
     }
 
     private enum Known: Equatable {
@@ -409,7 +443,7 @@ enum PartsCellEdit {
     }
 
     /// - Parameter grid: 这个零件自己压着的网格
-    private static func shaped(_ part: BeadPart, as cells: Set<SheetCell>, known: [SheetCell: Known],
+    private static func shaped(_ part: BeadPart, as cells: Set<SheetCell>, open: Set<SheetCell>, known: [SheetCell: Known],
                                on grid: PartsGridCalibration, judge: (BeadPart) -> BeadPart?) -> BeadPart {
         guard let box = Box(cells) else { return part }
         var shaped = part
@@ -420,7 +454,7 @@ enum PartsCellEdit {
         func table<T>(_ value: (SheetCell) -> T) -> [[T]] {
             (box.first.row...box.last.row).map { r in (box.first.col...box.last.col).map { value(SheetCell(row: r, col: $0)) } }
         }
-        shaped.beadMask = table { cells.contains($0) ? BeadPart.maskBead : BeadPart.maskBlank }.map { String($0) }
+        shaped.beadMask = table { !cells.contains($0) ? BeadPart.maskBlank : open.contains($0) ? BeadPart.maskOpen : BeadPart.maskBead }.map { String($0) }
         shaped.gridConfirmed = true
         shaped.handShaped = true
         shaped.cells = []
@@ -461,9 +495,9 @@ enum PartsCellEdit {
             result[index].beadMask = mask.enumerated().map { r, row in
                 String(row.enumerated().map { c, mark -> Character in
                     let cell = SheetCell(row: corner.row + r, col: corner.col + c)
-                    if mine.contains(cell) { return BeadPart.maskBead }
+                    if mine.contains(cell) { return mark == BeadPart.maskOpen ? mark : BeadPart.maskBead }
                     if theirs.contains(cell) { return BeadPart.maskOther }
-                    return mark == BeadPart.maskBead ? mark : BeadPart.maskBlank
+                    return BeadPart.isOwn(mark) ? mark : BeadPart.maskBlank
                 })
             }
             guard part.hasCells else { continue }
