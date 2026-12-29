@@ -1936,18 +1936,15 @@ struct PartsBoardStepView: View {
         return result
     }
 
-    /// 色号 → 颜色。**MARD 不能走 `findColor(byCode:preferSystem:)`** ——
-    /// 那个重载在 `preferSystem == .mard` 时直接返回 nil，走它的话整块板会是一片黑。
+    /// 色号 → 颜色
     private func makeColorCache() -> [String: Color] {
         var result: [String: Color] = ["#any": Theme.ColorToken.Morandi.mauve]
         for part in parts {
             for row in part.cells {
                 for cell in row {
                     guard case .code(let code) = cell, result[code] == nil else { continue }
-                    let bead = colorSystem == .mard
-                        ? inventoryManager.findColor(byMardCode: code)
-                        : inventoryManager.findColor(byCode: code, preferSystem: colorSystem)
-                    result[code] = bead?.color ?? Theme.ColorToken.Surface.strong
+                    result[code] = inventoryManager.findColor(inCell: code, system: colorSystem)?.color
+                        ?? Theme.ColorToken.Surface.strong
                 }
             }
         }

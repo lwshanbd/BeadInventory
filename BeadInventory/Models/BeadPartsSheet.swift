@@ -546,6 +546,9 @@ struct BeadPartsSheet: Codable, Equatable, Sendable {
     /// 用户在图上指认的**任意色**（`RRGGBB`）。这个猜不出来 ——
     /// 它在图上就是一种普通豆子，「代表任意色」只写在色号表那一行字里。
     var anyColorHex: String?
+    /// 判色时只在 `legendUsage` 的色号里选，不去全色库找。nil = 没开。
+    /// Optional 是为了老数据（理由见 `boards`）。
+    var legendOnly: Bool?
     /// 零件摆在拼豆板上的位置。最后一步的产物，之前的步骤都是 nil。
     ///
     /// 刻意用 Optional 而不是 `[PartsBoard] = []`：合成的 `init(from:)` 不认
@@ -564,7 +567,8 @@ struct BeadPartsSheet: Codable, Equatable, Sendable {
     /// 计划的豆子用量会被核对完的格子颗数换掉（见 `PartsSheetUsage`），可核对页还要拿
     /// AI 读的数当参照：「认出 X 颗 / 图纸写 Y 颗」里的 Y、选色盘里优先列出的颜色、
     /// 重新判色时的图例，都得是图纸上印的那份。不另存的话，一换掉 Y 就永远等于 X，
-    /// 判错了也看不出来。第一次进多零件模式时从计划里拷过来，之后不再改。
+    /// 判错了也看不出来。第一次进多零件模式时从计划里拷过来，用户之后在计划里补的色号会加进来
+    /// （`InventoryManager.legendUsage(of:sheet:)`）。
     ///
     /// Optional 是为了老数据（理由见 `boards`）。
     var legendUsage: [BeadUsage]?

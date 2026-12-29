@@ -13402,6 +13402,26 @@
         }
       }
     },
+    "仅匹配已录入的色号" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Match entered color codes only"
+          }
+        }
+      }
+    },
+    "共 %lld 个色号" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld color codes"
+          }
+        }
+      }
+    },
     "开始判色" : {
       "localizations" : {
         "en" : {
@@ -13472,12 +13492,12 @@
         }
       }
     },
-    "修改底色后需要重新识别颜色才能生效，否则返回后仍是原来的识别结果。" : {
+    "修改后需要重新识别颜色才能生效，否则返回后仍是原来的识别结果。" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "A new background color only takes effect after the colors are read again — go straight back and you will see the same colors as before."
+            "value" : "This change only takes effect after the colors are read again — go straight back and you will see the same colors as before."
           }
         }
       }

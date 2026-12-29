@@ -1283,18 +1283,9 @@ struct PartCellBrushView: View {
         fill.groupKey
     }
 
-    /// 色号 → 色库里那颗豆子。
-    ///
-    /// **MARD 不能走 `findColor(byCode:preferSystem:)`** —— 那个重载在
-    /// `preferSystem == .mard` 时直接返回 nil（MARD 自己那一路留给了
-    /// `findColor(byMardCode:)`）。走它的话 MARD 图纸上每个色号都取不到颜色，
-    /// `buildPalette` 一律退回 `Theme.ColorToken.Surface.strong`，于是色号栏和零件那一层
-    /// 一起变成同一片中性灰 —— 看上去像是所有色号合成了一种。
-    /// 同 `PartsColorReviewStepView.bead(for:)`。
+    /// 色号 → 色库里那颗豆子
     private func bead(for code: String) -> BeadColor? {
-        colorSystem == .mard
-            ? inventoryManager.findColor(byMardCode: code)
-            : inventoryManager.findColor(byCode: code, preferSystem: colorSystem)
+        inventoryManager.findColor(inCell: code, system: colorSystem)
     }
 
     /// 选色盘交回来的**永远是 mardCode**，而格子里存的是当前体系的显示码 ——
