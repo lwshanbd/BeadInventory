@@ -302,15 +302,33 @@ struct BeadPart: Identifiable, Codable, Equatable, Sendable {
         return beadMask.map(Array.init)
     }
 
-    /// 切零件时、或者用户在清单里改零件时，已经定了不是它的豆子的格子：框里的空白，和别的零件的豆子。
-    /// `[行][列]`，true = 不是。
+    /// 框里肯定不是它的豆子的格子：从零件外面连进来的底色，和别的零件的豆子。`[行][列]`，true = 是。
+    ///
+    /// 被它的豆子围住的空白不算：图上同样的小方格，切零件时可能有的认成豆子、有的认成空，
+    /// 得留着让用户核对。斜着挨到外面的也算围住。
     /// 没有 `beadMask` 时返回 nil：多零件模式的零件，和一颗豆子都没认出来的。
     ///
     /// 核对颜色那屏每次刷新都要问一遍，所以按字节比，不走 `maskCells`（逐个拆字符慢得多）。
-    var settledBlanks: [[Bool]]? {
-        guard gridRect != nil, let beadMask, beadMask.count == rows, let bead = Self.maskBead.asciiValue else { return nil }
-        let blanks = beadMask.map { $0.utf8.map { $0 != bead } }
-        return blanks.allSatisfy { $0.count == cols } ? blanks : nil
+    var outsideCells: [[Bool]]? {
+        guard gridRect != nil, let beadMask, beadMask.count == rows,
+              let bead = Self.maskBead.asciiValue, let other = Self.maskOther.asciiValue else { return nil }
+        let mask = beadMask.map { Array($0.utf8) }
+        guard mask.allSatisfy({ $0.count == cols }) else { return nil }
+        var outside = mask.map { $0.map { $0 == other } }
+        var seen = mask.map { $0.map { $0 == bead } }
+        var queue: [(r: Int, c: Int)] = []
+        func visit(_ r: Int, _ c: Int) {
+            guard r >= 0, r < rows, c >= 0, c < cols, !seen[r][c] else { return }
+            seen[r][c] = true
+            outside[r][c] = true
+            queue.append((r, c))
+        }
+        for r in 0..<rows { visit(r, 0); visit(r, cols - 1) }
+        for c in 0..<cols { visit(0, c); visit(rows - 1, c) }
+        while let (r, c) = queue.popLast() {
+            visit(r - 1, c); visit(r + 1, c); visit(r, c - 1); visit(r, c + 1)
+        }
+        return outside
     }
 
     /// 框里属于别的零件的格子，记成「用户删掉的」：它们在图上有颜色，
