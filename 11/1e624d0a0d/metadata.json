@@ -1,0 +1,35 @@
+{
+  "cli_version": "0.7.7",
+  "checkpoint_id": "111e624d0a0d",
+  "strategy": "manual-commit",
+  "branch": "feat/classify-legend-only",
+  "checkpoints_count": 4,
+  "files_touched": [
+    "BeadInventory/Managers/InventoryManager.swift",
+    "BeadInventory/Managers/PartsCellClassifier.swift",
+    "BeadInventory/Models/BeadPartsSheet.swift",
+    "BeadInventory/Views/PatternHighlight/ColorPaletteBar.swift",
+    "BeadInventory/Views/PatternHighlight/Parts/PartCellBrushView.swift",
+    "BeadInventory/Views/PatternHighlight/Parts/PartsAssemblyStepView.swift",
+    "BeadInventory/Views/PatternHighlight/Parts/PartsBoardStepView.swift",
+    "BeadInventory/Views/PatternHighlight/Parts/PartsColorReviewStepView.swift",
+    "BeadInventory/Views/PatternHighlight/Parts/PartsSheetFlowView.swift",
+    "BeadInventory/Views/PatternHighlight/Single/SinglePatternFlowView.swift",
+    "BeadInventory/Views/PatternHighlight/Single/SinglePatternHighlightStepView.swift"
+  ],
+  "sessions": [
+    {
+      "metadata": "/11/1e624d0a0d/0/metadata.json",
+      "transcript": "/11/1e624d0a0d/0/full.jsonl",
+      "content_hash": "/11/1e624d0a0d/0/content_hash.txt",
+      "prompt": "/11/1e624d0a0d/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 142,
+    "cache_creation_tokens": 299268,
+    "cache_read_tokens": 14799001,
+    "output_tokens": 67160,
+    "api_call_count": 64
+  }
+}
