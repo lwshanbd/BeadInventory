@@ -981,6 +981,16 @@
         }
       }
     },
+    "框选" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Select"
+          }
+        }
+      }
+    },
     "框选一批零件后，可进行以下操作：\n\n分组：例如分为头、身体、插件等。排板时零件只在组内打乱，不同组的零件不会混在一起。\n\n镜像复制：为选中的零件各添加一份镜像。\n\n合并：将框选的部分合为一个零件，无需重新对齐网格。" : {
       "localizations" : {
         "en" : {
@@ -1121,12 +1131,12 @@
         }
       }
     },
-    "补一个零件" : {
+    "补零件" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Add a Piece"
+            "value" : "Add Piece"
           }
         }
       }

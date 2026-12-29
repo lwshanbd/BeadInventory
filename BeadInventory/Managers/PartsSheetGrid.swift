@@ -32,7 +32,8 @@
 //  每个画手的图纸都不一样，**不要拿一张图去调死数值**：格线有黑的、灰的，每五格还常画一条红的；
 //  底色有渐变的、垫着插画的。所以底色跟附近比，格线多深由这张图自己来定。
 //
-//  - 底色变暗不算「颜色不同」：阴影和灰色水印只是把底色压暗；
+//  - 底色变暗不算「颜色不同」：阴影和灰色水印只是把底色压暗。灰豆子的颜色也是这样，
+//    靠一格里颜色是平的、格子之间有线分开；
 //  - 彩色水印会让底色变色，但那一格里还露着底色，豆子格里没有；
 //  - 单格的镂空四边也有线，靠里面没有字、颜色跟底色一模一样认出来。
 //
@@ -554,6 +555,9 @@ enum PartsSheetGrid {
         /// 中间那块像素（量化索引），从暗到亮排好
         var inner: [UInt16] = []
 
+        /// 有一条线从格子中间直穿过去：画手圈零件的方框线。印的字不会从这头通到那头
+        var hasStroke = false
+
         /// 线比格子暗这么多才看得出来（三个通道加起来）
         static let visible: Float = 54
         /// 几条边上有线：比格子本身暗；深色格子上的，跟两边都不一样也算
@@ -629,6 +633,24 @@ enum PartsSheetGrid {
                 // 深色格子上的字是浅的，会把颜色带亮，反过来取暗的那一半
                 if cell.color.sum < dark, cell.hasLightText { cell.color = Pixel.median(inner[...mid].map { table[Int($0)] }) }
             }
+            /// 从格子的一头到另一头，这一列（行）全都不是格子的颜色。得是同一条线：要么从头到尾一个颜色，要么都是彩色的。
+            /// 不然白豆子上的字、水印、上下两条格线正好接起来，也像一条线
+            func isStroke(_ across: Range<Int>, _ along: Range<Int>, _ sample: (_ across: Int, _ along: Int) -> Pixel) -> Bool {
+                let base = cell.color, length = max(1, (base.r * base.r + base.g * base.g + base.b * base.b).squareRoot())
+                return across.contains { a in
+                    let line = along.map { sample(a, $0) }
+                    guard line.allSatisfy({ $0.distance(base) > 40 }) else { return false }
+                    let middle = Pixel.median(line)
+                    return line.allSatisfy { $0.distance(middle) < 30 } || line.allSatisfy { p in
+                        let k = (p.r * base.r + p.g * base.g + p.b * base.b) / (length * length)
+                        return p.distance(Pixel(r: base.r * k, g: base.g * k, b: base.b * k)) > 25
+                    }
+                }
+            }
+            let middleX = Int(x + 0.3 * px)..<max(Int(x + 0.7 * px), Int(x + 0.3 * px) + 1)
+            let middleY = Int(y + 0.3 * py)..<max(Int(y + 0.7 * py), Int(y + 0.3 * py) + 1)
+            cell.hasStroke = isStroke(middleX, Int(y)..<Int(y + py) + 1) { pixel($0, $1) }
+                || isStroke(middleY, Int(x)..<Int(x + px) + 1) { pixel($1, $0) }
             let alongX = Int(x + 0.25 * px)..<max(Int(x + 0.75 * px), Int(x + 0.25 * px) + 1)
             let alongY = Int(y + 0.25 * py)..<max(Int(y + 0.75 * py), Int(y + 0.25 * py) + 1)
             /// 一条边：沿着它每走一步，在线的附近找最暗的那一点。`beyond` = 线外面那一格从哪取颜色
@@ -742,7 +764,16 @@ enum PartsSheetGrid {
             let zoneCols = (0..<cols).filter { (zone.minX...zone.maxX).contains(origin.x + (CGFloat($0) + 0.5) * CGFloat(cw)) }
             return zoneCols.isEmpty ? [] : zoneRows.map { r in zoneCols.map { r * cols + $0 } }
         }
-        let judged = judge(cells, cols: cols, line: line, zone: inside(0), around: inside(2))
+        /// 从格子中间横着、竖着切出来的一条条像素，除了最外面压着格线的
+        func strips(in i: Int) -> [[Pixel]] {
+            let off = drifts[Int(drift[i])], x = ox + (Double(i % cols) + off.x) * px, y = oy + (Double(i / cols) + off.y) * py
+            func range(_ from: Double, _ pitch: Double, _ edge: Double) -> ClosedRange<Int> {
+                Int(from + edge * pitch)...Int(from + (1 - edge) * pitch)
+            }
+            return range(y, py, 0.12).map { yy in range(x, px, 0.25).map { pixel($0, yy) } }
+                + range(x, px, 0.12).map { xx in range(y, py, 0.25).map { pixel(xx, $0) } }
+        }
+        let judged = judge(cells, cols: cols, line: line, zone: inside(0), around: inside(2), strips: strips(in:))
         var beads = cells.indices.map { judged.beads[$0] && fits($0) }, maybe = cells.indices.map { judged.maybe[$0] && fits($0) }
         // 挨着的两个零件，一个往下错开将近半格、一个往上错开将近半格，夹在中间的那一排两边各读了一遍：
         // 编号差一格，其实是同一排豆子。留大的那块里的，不然豆子会多算
@@ -797,8 +828,10 @@ enum PartsSheetGrid {
     ///   - line: 格线的颜色
     ///   - zone: 圈的区里有哪些格子，一行一行的。`cells` 可能还包括区外面的
     ///   - around: 区往外放两格，里面有哪些格子
+    ///   - strips: 从一格中间横着、竖着切出来的一条条像素
     /// - Returns: `beads` = 是不是豆子；`maybe` = 拿不准的；`inked` = 颜色跟底色不同，不管四边有没有线
-    private static func judge(_ cells: [Cell], cols: Int, line: Pixel?, zone: [[Int]], around: [[Int]]) -> (beads: [Bool], maybe: [Bool], inked: [Bool]) {
+    private static func judge(_ cells: [Cell], cols: Int, line: Pixel?, zone: [[Int]], around: [[Int]],
+                              strips: (Int) -> [[Pixel]]) -> (beads: [Bool], maybe: [Bool], inked: [Bool]) {
         guard let papers = papers(of: cells, cols: cols, zone: zone, around: around) else {
             let none = cells.map { _ in false }
             return (none, none, none)
@@ -810,10 +843,11 @@ enum PartsSheetGrid {
             let k = (c.r * p.r + c.g * p.g + c.b * p.b) / (p.r * p.r + p.g * p.g + p.b * p.b)
             return (k, c.distance(Pixel(r: p.r * k, g: p.g * k, b: p.b * k)))
         }
-        /// 里面还露着底色：是盖在底色上的水印，不是豆子
+        /// 里面还露着底色：是盖在底色上的水印，不是豆子。方框线和水印叠在一起时，露出来的底色也被水印压暗了一点
         func showsPaper(_ i: Int) -> Bool {
-            let inner = cells[i].inner
-            return inner.filter { Pixel.table[Int($0)].distance(papers.near[i]) < 16 }.count * 5 > inner.count
+            let inner = cells[i].inner, p = papers.near[i]
+            let dimmed = (cells[i].hasStroke && cells[i].color.distance(p) < 45 ? [1, 0.93, 0.86] : [1]).map { (k: Float) in Pixel(r: p.r * k, g: p.g * k, b: p.b * k) }
+            return inner.filter { q in dimmed.contains { Pixel.table[Int(q)].distance($0) < 16 } }.count * 5 > inner.count
         }
         // 深色底的图纸上「黑线」「压暗」都无从谈起，只看颜色
         guard paper.sum > 270 else {
@@ -825,8 +859,43 @@ enum PartsSheetGrid {
             cell.inner.prefix { Pixel.table[Int($0)].sum < 0.3 * paper.sum }.count * 2 > cell.inner.count
         }
         let shades = cells.indices.map(shade)
-        let inked = cells.indices.map { i in
+        /// 有一整行或一整列都露着底色：方框线从格子里穿过去，剩下的是背景。被水印压暗的底色也算
+        func hasPaperBand(_ i: Int) -> Bool {
+            let p = papers.near[i]
+            guard cells[i].hasStroke || cells[i].color.distance(p) > 45 else { return false }
+            func isPaper(_ q: Pixel) -> Bool {
+                let k = (q.r * p.r + q.g * p.g + q.b * p.b) / (p.r * p.r + p.g * p.g + p.b * p.b)
+                return k > 0.7 && k < 1.07 && q.distance(Pixel(r: p.r * k, g: p.g * k, b: p.b * k)) < 14
+            }
+            return strips(i).contains { $0.allSatisfy(isPaper) }
+        }
+        let tinted = cells.indices.map { i in
             black[i] || ((shades[i].scale > 1.07 || shades[i].off > 14) && !showsPaper(i))
+        }
+        let inked = cells.indices.map { tinted[$0] && (black[$0] || !hasPaperBand($0)) }
+        /// 颜色只是底色压暗，也可能是灰豆子：浅蓝底上的深灰「任意色」跟阴影分不开，又不印色号。
+        /// 灰豆子一格里颜色是平的，阴影是渐变的。
+        func isFlatGray(_ i: Int, within spread: Float = 80) -> Bool {
+            let inner = cells[i].inner
+            guard !inked[i], shades[i].scale < 0.9, !showsPaper(i), !inner.isEmpty else { return false }
+            return Pixel.table[Int(inner[inner.count * 3 / 4])].sum - Pixel.table[Int(inner[inner.count / 4])].sum < spread
+        }
+        /// 亮的那一头也比底色暗将近一半。阴影再深，亮的那一头也没这么暗
+        func isDeepGray(_ i: Int) -> Bool {
+            isFlatGray(i) && Pixel.table[Int(cells[i].inner[cells[i].inner.count * 3 / 4])].sum < papers.near[i].sum * 0.6
+        }
+        /// 阴影是连着的一片，格子之间没有线，所以相邻两格都四边有线、颜色也一样的，就是豆子。空白处也印格线的图纸不能这么看。
+        /// 深灰的单独一格也算。
+        func isGrayBead(_ i: Int) -> Bool {
+            guard isFlatGray(i) else { return false }
+            if isDeepGray(i), cells[i].framed >= 3 || hidesLines(i) { return true }
+            func isBoxed(_ n: Int) -> Bool { cells[n].framed == 4 && isFlatGray(n, within: 40) }
+            return papers.ruled == nil && isBoxed(i)
+                && neighbors(i).contains { isBoxed($0) && cells[$0].color.distance(cells[i].color) < 20 }
+        }
+        /// 上下左右
+        func neighbors(_ i: Int) -> [Int] {
+            [i - cols, i + cols, i % cols > 0 ? i - 1 : -1, i % cols < cols - 1 ? i + 1 : -1].filter(cells.indices.contains)
         }
         /// 里面有没有印字。深色格子上印的是浅色字；阴影没那么深，边上露出一点底色不能当成字
         func hasText(_ i: Int) -> Bool {
@@ -861,30 +930,31 @@ enum PartsSheetGrid {
 
         /// 颜色跟底色一样的格子是不是豆子。`slack` = 线可以比这张图的格线淡多少
         func isPaleBead(_ i: Int, slack: Float) -> Bool {
-            cells[i].inks.allSatisfy { $0 < min(level + (paper.ink - level) * slack, limit) }
+            !cells[i].hasStroke && cells[i].inks.allSatisfy { $0 < min(level + (paper.ink - level) * slack, limit) }
                 && (printsCodes ? hasText(i) || shades[i].off > 8 : !blind)
         }
         var beads = cells.indices.map { i in
-            black[i] || (inked[i] ? cells[i].framed >= 3 || hidesLines(i) : isPaleBead(i, slack: 0.35))
+            black[i] || (inked[i] ? cells[i].framed >= 3 || hidesLines(i) : isPaleBead(i, slack: 0.35) || isGrayBead(i))
         }
         var maybe = cells.indices.map { i in
-            !beads[i] && (inked[i] ? cells[i].framed == 2 : isPaleBead(i, slack: 0.6))
+            !beads[i] && (inked[i] ? cells[i].framed == 2 : isPaleBead(i, slack: 0.6)
+                          || (cells[i].framed == 2 && isDeepGray(i)))
         }
         /// 深色豆子上的线有时淡得一点看不出，会零星漏几颗，所以跟旁边认定的豆子一个颜色就算
         func matches(_ n: Int, _ i: Int) -> Bool {
-            !beads[n] && inked[n] && isMuchDarkerThanPaper(n) && cells[n].color.distance(cells[i].color) < 20
+            !beads[n] && (inked[n] || (cells[n].framed >= 3 && isDeepGray(n))) && isMuchDarkerThanPaper(n) && cells[n].color.distance(cells[i].color) < 20
         }
         // 拿不准的，挨着认定的豆子就算
         var reached = beads.indices.filter { beads[$0] }
         while let i = reached.popLast() {
-            for n in [i - cols, i + cols, i % cols > 0 ? i - 1 : -1, i % cols < cols - 1 ? i + 1 : -1]
-            where maybe.indices.contains(n) && (maybe[n] || matches(n, i)) {
+            for n in neighbors(i) where maybe[n] || matches(n, i) {
                 maybe[n] = false
                 beads[n] = true
                 reached.append(n)
             }
         }
-        return (beads, maybe, inked)
+        // 网格推偏了的话，格子里都会露出一条底色。看格线压没压准时这些也要数进去，不然推偏的也算准
+        return (beads, maybe, tinted)
     }
 
     /// 底色：四周没有格线的格子里最常见的颜色。不能直接取全区最常见的，零件密的时候那是豆子。

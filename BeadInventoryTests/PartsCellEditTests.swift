@@ -40,8 +40,10 @@ final class PartsCellEditTests: XCTestCase {
         let before = ["AA.BB", "AA.BB", "..C.."]
         let start = parts(before)
         let merged = PartsCellEdit.combined([start[0].id, start[1].id], boxed: [], in: start, on: grid, sheet: nil)
-        let after = PartsCellEdit.assign(merged.cells, to: start[0], in: start, on: grid)
-        XCTAssertEqual(art(after, like: before), ["AA.AA", "AA.AA", "..C.."])
+        let after = PartsCellEdit.assign(merged.cells, to: start[0], in: start, on: grid, open: merged.open)
+        // 中间没认出来的也合进来，标成还不知道有没有豆子，判色时再看
+        XCTAssertEqual(art(after, like: before), ["AAAAA", "AAAAA", "..C.."])
+        XCTAssertEqual(after[0].beadMask, ["11311", "11311"])
         XCTAssertEqual(after.map(\.id), [start[0].id, start[2].id])
         // 格子还是对好的，不会再叫用户去对
         let whole = try XCTUnwrap(after.first)
@@ -65,7 +67,7 @@ final class PartsCellEditTests: XCTestCase {
         XCTAssertEqual(PartsCellEdit.combined([start[1].id], boxed: corner, in: start, on: grid, sheet: nil).cells, cells(before, "B"))
     }
 
-    /// 「补一个零件」的框边压到邻居一列，补的是框里那一块，邻居一格不少。大半都框在零件里面，才是要从它身上分一块。
+    /// 「补零件」的框边压到邻居一列，补的是框里那一块，邻居一格不少。大半都框在零件里面，才是要从它身上分一块。
     func testFrameSkipsTouchedNeighbour() {
         let before = ["....AAA", "....AAA", "....AAA"]
         let start = parts(before)
@@ -149,7 +151,7 @@ final class PartsCellEditTests: XCTestCase {
         // 跟没错开的合到一起，一格不多一格不少
         let all = PartsCellEdit.combined(Set(start.map(\.id)), boxed: [], in: start, on: grid, sheet: nil)
         let merged = PartsCellEdit.assign(all.cells, to: start[0], in: start, on: grid)
-        XCTAssertEqual(art(merged, like: before), ["AAA", "AAA", "...", "AAA", "AAA"])
+        XCTAssertEqual(art(merged, like: before), Array(repeating: "AAA", count: 5))
     }
 
     /// 上面一块往下错开将近半格，下面一块往上错开将近半格：编号中间隔着一行，图上其实挨着。
@@ -174,6 +176,27 @@ final class PartsCellEditTests: XCTestCase {
         XCTAssertEqual(start[0].beadMask, ["1111", "1221", "1111"])
         let after = PartsCellEdit.assign([SheetCell(row: 1, col: 1)], to: start[1], in: start, on: grid)
         XCTAssertEqual(after[0].beadMask, ["1111", "1201", "1111"])
+    }
+
+    /// 几块碎片合并：外框里的全归它，擦掉过的也算，只有没选中的零件不动。判成空白的格子用户再补上，就是豆子
+    func testMergeTakesWholeFrame() throws {
+        let before = ["AA.BB", ".....", "A.C.B"]
+        var start = parts(before)
+        for i in [0, 1] { start[i].cells = try XCTUnwrap(start[i].maskCells).map { $0.map { $0 == BeadPart.maskBead ? .code("H1") : .empty } } }
+        start[0].setDeleted(true, row: 1, col: 1)
+        // 新添的格子都判成空白
+        let judge: (BeadPart) -> BeadPart? = { part in
+            var judged = part
+            judged.cells = Array(repeating: Array(repeating: .empty, count: part.cols), count: part.rows)
+            return judged
+        }
+        let merged = PartsCellEdit.combined([start[0].id, start[1].id], boxed: [], in: start, on: grid, sheet: nil)
+        let after = PartsCellEdit.assign(merged.cells, to: start[0], in: start, on: grid, open: merged.open, judge: judge)
+        XCTAssertEqual(after[0].beadMask, ["11311", "33333", "13231"])
+        XCTAssertEqual(art(after, like: before), ["AA.AA", ".....", "A.C.A"])
+        let whole = try XCTUnwrap(PartsCellEdit.cells(of: after[0], on: grid))
+        let filled = PartsCellEdit.assign(whole.union([SheetCell(row: 1, col: 2)]), to: after[0], in: after, on: grid)
+        XCTAssertEqual(filled[0].beadMask?[1], "00100")
     }
 
     /// 判过色、框叠在一起的零件，一颗豆子只能算一次

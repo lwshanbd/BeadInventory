@@ -276,7 +276,7 @@ struct BeadPart: Identifiable, Codable, Equatable, Sendable {
 
     /// 框里哪几格是这个零件的豆子，分区对齐模式用。切零件时认出来的；用户在零件清单里改过的，
     /// 就是他定的那几格（见 `PartsCellEdit`）。一行一个字符串，一格一个字符，
-    /// 见 `maskBead` / `maskBlank` / `maskOther`。零件挨得近时框会叠在一起，光有框说不清哪几格是它的。
+    /// 见 `maskBead` / `maskBlank` / `maskOther` / `maskOpen`。零件挨得近时框会叠在一起，光有框说不清哪几格是它的。
     ///
     /// 改框、挪格线的地方要把它清掉，判色前由 `PartsSheetGrid.fillMissingMasks` 按新格子补。
     /// 补的时候按图重认，用户改过的形状就没了，所以 `handShaped` 的零件能不清就不清。
@@ -298,6 +298,11 @@ struct BeadPart: Identifiable, Codable, Equatable, Sendable {
     static let maskBlank: Character = "0"
     /// 是豆子，但属于框里的另一个零件
     static let maskOther: Character = "2"
+    /// 归这个零件，但有没有豆子还不知道：合并时外框里空着的格子。判色时逐格看颜色，像底色的才是空白。
+    /// 判色之前当成它的格子。
+    static let maskOpen: Character = "3"
+
+    static func isOwn(_ mark: Character) -> Bool { mark == maskBead || mark == maskOpen }
 
     /// 跟现在的格子对得上的 `beadMask`，`[行][列]`
     var maskCells: [[Character]]? {
@@ -308,6 +313,7 @@ struct BeadPart: Identifiable, Codable, Equatable, Sendable {
 
     /// 框里肯定不是它的豆子的格子：从零件外面连进来的底色，和别的零件的豆子。`[行][列]`，true = 是。
     ///
+    /// 合并时归进来的格子也不算，判成空的要让用户看得到。
     /// 被它的豆子围住的空白不算：图上同样的小方格，切零件时可能有的认成豆子、有的认成空，
     /// 得留着让用户核对。斜着挨到外面的也算围住。
     /// 没有 `beadMask` 时返回 nil：多零件模式的零件，和一颗豆子都没认出来的。
@@ -315,11 +321,12 @@ struct BeadPart: Identifiable, Codable, Equatable, Sendable {
     /// 核对颜色那屏每次刷新都要问一遍，所以按字节比，不走 `maskCells`（逐个拆字符慢得多）。
     var outsideCells: [[Bool]]? {
         guard gridRect != nil, let beadMask, beadMask.count == rows,
-              let bead = Self.maskBead.asciiValue, let other = Self.maskOther.asciiValue else { return nil }
+              let bead = Self.maskBead.asciiValue, let other = Self.maskOther.asciiValue,
+              let open = Self.maskOpen.asciiValue else { return nil }
         let mask = beadMask.map { Array($0.utf8) }
         guard mask.allSatisfy({ $0.count == cols }) else { return nil }
         var outside = mask.map { $0.map { $0 == other } }
-        var seen = mask.map { $0.map { $0 == bead } }
+        var seen = mask.map { $0.map { $0 == bead || $0 == open } }
         var queue: [(r: Int, c: Int)] = []
         func visit(_ r: Int, _ c: Int) {
             guard r >= 0, r < rows, c >= 0, c < cols, !seen[r][c] else { return }
@@ -349,7 +356,7 @@ struct BeadPart: Identifiable, Codable, Equatable, Sendable {
     /// 两样都没有时返回 nil。
     var ownCells: [[Bool]]? {
         if hasCells { return cells.map { $0.map(\.needsBead) } }
-        return maskCells?.map { $0.map { $0 == Self.maskBead } }
+        return maskCells?.map { $0.map(Self.isOwn) }
     }
 
     /// 图纸上这一点是不是这个零件的豆子
@@ -358,18 +365,18 @@ struct BeadPart: Identifiable, Codable, Equatable, Sendable {
               beadMask.count == rows else { return false }
         let r = min(rows - 1, Int((point.y - rect.minY) / rect.height * CGFloat(rows)))
         let c = min(cols - 1, Int((point.x - rect.minX) / rect.width * CGFloat(cols)))
-        return Array(beadMask[r]).indices.contains(c) && Array(beadMask[r])[c] == Self.maskBead
+        return Array(beadMask[r]).indices.contains(c) && Self.isOwn(Array(beadMask[r])[c])
     }
 
     /// 跟另一个零件有没有同一颗豆子。框叠在一起不算：圆环里套着小零件是正常的。
     func sharesBeads(with other: BeadPart) -> Bool {
         guard let rect = gridRect, rect.intersects(other.bounds), let mine = maskCells, let theirs = other.maskCells else { return false }
         for r in theirs.indices {
-            for c in theirs[r].indices where theirs[r][c] == Self.maskBead {
+            for c in theirs[r].indices where Self.isOwn(theirs[r][c]) {
                 let cell = other.cellRect(row: r, col: c)
                 let row = Int(((cell.midY - rect.minY) / rect.height * CGFloat(rows)).rounded(.down))
                 let col = Int(((cell.midX - rect.minX) / rect.width * CGFloat(cols)).rounded(.down))
-                if mine.indices.contains(row), mine[row].indices.contains(col), mine[row][col] == Self.maskBead { return true }
+                if mine.indices.contains(row), mine[row].indices.contains(col), Self.isOwn(mine[row][col]) { return true }
             }
         }
         return false
