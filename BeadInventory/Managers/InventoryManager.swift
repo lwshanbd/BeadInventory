@@ -4720,7 +4720,8 @@ class InventoryManager: ObservableObject {
     /// 「任意色」也不加，它不是一种颜色。
     func judgingPalette(for usage: [BeadUsage], system: ColorSystem) -> (codes: [String], colors: [BeadColor]) {
         var custom: [BeadColor] = []
-        let codes = usage.map { usage -> String in
+        // 计划用量换成格子颗数时会带上「未识别」，它不是录入的色号
+        let codes = usage.filter { $0.colorCode != PartCellFill.unidentified.groupKey }.map { usage -> String in
             guard let bead = findColor(byMardCode: usage.colorCode),
                   bead.mardCode.hasPrefix("#"),
                   bead.mardCode != "#\(PartsSheetUsage.anyColorCode)",

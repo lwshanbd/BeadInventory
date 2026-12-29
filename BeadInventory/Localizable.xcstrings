@@ -13242,6 +13242,26 @@
         }
       }
     },
+    "未识别" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Unidentified"
+          }
+        }
+      }
+    },
+    "图纸色号表里的 %@，在当前色号体系里对不上色库中的任何一种豆子。对应的格子可能归入「未识别」或其他色号，请在核对时留意。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ on the sheet’s color table does not match any bead in the current code system. Those cells may be under Unidentified or another code — keep an eye out when checking."
+          }
+        }
+      }
+    },
     "未定色号" : {
       "localizations" : {
         "en" : {

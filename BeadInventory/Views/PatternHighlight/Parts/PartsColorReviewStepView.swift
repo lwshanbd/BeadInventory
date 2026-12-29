@@ -1281,10 +1281,11 @@ struct PartsColorReviewStepView: View {
             }
         }
         let all = counts.map { Group(fill: $0.value.fill, count: $0.value.count, key: $0.key) }
-        let beads = all.filter { $0.fill != .empty }
+        let beads = all.filter { $0.fill != .empty && $0.fill != .unidentified }
             .sorted { BeadColorTally.precedes((key: $0.key, count: $0.count),
                                               (key: $1.key, count: $1.count)) }
-        return beads + all.filter { $0.fill == .empty }
+        // 「未识别」排最前：这一组等着用户定色号，藏在后面他看不到
+        return all.filter { $0.fill == .unidentified } + beads + all.filter { $0.fill == .empty }
     }
 
     /// 不在任何区里的零件，格子是判色前才自动认的，用户还没看过，空白照旧列出来
@@ -1346,18 +1347,14 @@ struct PartsColorReviewStepView: View {
     }
 
     private func groupKey(_ fill: PartCellFill) -> String {
-        switch fill {
-        case .empty: return "#empty"
-        case .anyColor: return "#any"
-        case .code(let code): return code
-        }
+        fill.groupKey
     }
 
     private func label(for fill: PartCellFill) -> String {
         switch fill {
         case .empty: return String(localized: "空")
         case .anyColor: return String(localized: "任意色")
-        case .code(let code): return code.isEmpty ? String(localized: "未定色号") : code
+        case .code(let code): return code.isEmpty ? String(localized: "未定色号") : PartCellFill.label(forKey: code)
         }
     }
 
@@ -1371,7 +1368,9 @@ struct PartsColorReviewStepView: View {
         case .empty: return Theme.ColorToken.Surface.subtle
         case .anyColor: return Theme.ColorToken.Morandi.mauve
         case .code(let code):
-            guard let bead = bead(for: code) else { return Theme.ColorToken.Surface.subtle }
+            guard let bead = bead(for: code) else {
+                return fill == .unidentified ? Theme.ColorToken.Surface.strong : Theme.ColorToken.Surface.subtle
+            }
             return bead.color
         }
     }

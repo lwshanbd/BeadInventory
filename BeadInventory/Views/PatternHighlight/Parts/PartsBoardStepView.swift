@@ -1828,7 +1828,7 @@ struct PartsBoardStepView: View {
     }
 
     private func label(for key: String) -> String {
-        key == "#any" ? String(localized: "任意色") : key
+        PartCellFill.label(forKey: key)
     }
 
     /// 高亮是给「当前这块板」选的，板上没这个色号了就得取消掉。
