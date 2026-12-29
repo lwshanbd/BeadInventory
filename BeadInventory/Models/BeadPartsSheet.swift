@@ -34,6 +34,10 @@ enum PartCellFill: Codable, Equatable, Sendable {
     case anyColor
     case code(String)
 
+    /// 用户限定了只用录入的色号，而这一格跟哪个都差得远，等他自己定色号。算一颗豆子。
+    /// 存成一个特别的色号而不是新的 case：旧版 App 读不了新 case，会把整份图纸当成坏的。
+    static let unidentified = PartCellFill.code("未识别")
+
     /// 是否需要真的放一颗豆子（`.empty` 之外都要）
     var needsBead: Bool {
         if case .empty = self { return false }

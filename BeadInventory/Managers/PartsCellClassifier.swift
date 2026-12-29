@@ -50,7 +50,7 @@ enum PartsCellClassifier {
     /// 而且**塞进同一个色号的几类在核对页会合成一组**，用户连「整类改掉」都做不到，
     /// 只能一格一格挑 —— 这正是这条阈值要挡住的下场。
     ///
-    /// 例外是用户自己打开了「仅匹配已录入的色号」（`legendOnly`）：不走这条出路，几类颜色可能因此同号。
+    /// 用户打开了「仅匹配已录入的色号」（`legendOnly`）时不去全色库，这样的类归到「未识别」，等他自己定。
     private static let legendMissDeltaE: Double = 16
 
     /// 在图上某一点取色，返回 `RRGGBB`。
@@ -101,6 +101,8 @@ enum PartsCellClassifier {
         /// 所在那张图纸在这台设备上没有图、这次没判的零件数。它们原样保留，一格都没动 ——
         /// 原图不走 iCloud，换一台设备、或者点过「拼好了」都会这样，这不是框的问题。
         var skippedParts = 0
+        /// 这次只在录入的色号里选（见 `classify` 的 `legendOnly`）
+        var restricted = false
 
         /// 上面那些对不上的色号该怎么跟用户说。nil = 没有这回事，别打扰他。
         /// 两条流程（多零件 / 单图纸）共用一份说法 —— 同一件事在两屏上写成两样只会更难懂。
@@ -111,6 +113,9 @@ enum PartsCellClassifier {
             let codes = unknownLegendCodes.count > 4
                 ? String(localized: "\(shown) 等 \(unknownLegendCodes.count) 个色号")
                 : shown
+            if restricted {
+                return String(localized: "图纸色号表里的 \(codes)，在当前色号体系里对不上色库中的任何一种豆子。对应的格子可能归入「未识别」或其他色号，请在核对时留意。")
+            }
             return String(localized: "图纸色号表里的 \(codes)，在当前色号体系里对不上色库中的任何一种豆子。这些格子是按最接近的颜色判的，写的色号跟图纸上印的不是同一个 —— 核对时留意一下。")
         }
     }
@@ -144,7 +149,8 @@ enum PartsCellClassifier {
     /// - Parameters:
     ///   - roi: 第 0 张的零件区。底色没指认时从这里猜。
     ///   - calibrations: 每张一份，下标是第几张
-    ///   - legendOnly: 只在图例里选色号，差得再远也不去全色库找。图例一个都对不上时不起作用
+    ///   - legendOnly: 只在图例里选色号，不去全色库找，跟图例都差得远的归到「未识别」。
+    ///     图例一个都对不上时不起作用
     static func classify(
         pages: PartsPages,
         parts: [BeadPart],
@@ -172,8 +178,8 @@ enum PartsCellClassifier {
                                    colorSystem: colorSystem)
         // 图例解释不了的那几类要去全色库兜底。兜底的范围按体系收窄，理由见 `matchableColors`。
         // 图例必须拿**没收窄的**色库去翻：图例里写了 P6，它就得认得出来。
-        // 用户选了「仅匹配已录入的色号」就不给兜底的范围：每一类都落到图例里最近的那个。
-        // 这时几类颜色可能同号，`separateDistinctClusters` 只在够近的图例色里换，换不了就让它们同号。
+        // 用户选了「仅匹配已录入的色号」就不给兜底的范围：图例里没有够近的，归到「未识别」。
+        // 图例里够近的可能被几类颜色同时认上，`separateDistinctClusters` 只在够近的图例色里换，换不了就让它们同号。
         let restricted = legendOnly && !legend.colors.isEmpty
         let matchable = restricted
             ? []
@@ -266,6 +272,7 @@ enum PartsCellClassifier {
         var enclosedAssignments = assignIdentities(
             clusters: enclosedClusters,
             backgroundLab: nil,
+            unmatchedBackgroundLab: backgroundLab,
             anyColorLab: anyColorLab,
             colorSystem: colorSystem,
             legendColors: legend.colors,
@@ -325,7 +332,8 @@ enum PartsCellClassifier {
             else if let part = judged.next() { merged.append(part) }
         }
         return Result(parts: merged, palette: palette, unreadableParts: unreadableParts,
-                      unknownLegendCodes: legend.unknownCodes, skippedParts: skipped.count)
+                      unknownLegendCodes: legend.unknownCodes, skippedParts: skipped.count,
+                      restricted: restricted)
     }
 
     // MARK: - 采样
@@ -707,6 +715,8 @@ enum PartsCellClassifier {
                 let de = GridCellSampler.deltaE(lab, entry.lab)
                 if de < bestDE { bestDE = de; best = entry.fill }
             }
+            // 整张判色时没出现过的颜色，限定了色号就不硬套
+            if legendLabs != nil, bestDE > legendMissDeltaE { return .unidentified }
             return best
         }
 
@@ -726,7 +736,11 @@ enum PartsCellClassifier {
                 guard index >= 0 else { return .empty }
                 let lab = QuantizedRGB.labTable[Int(index)]
                 // 调色板里一条豆子都没有时只能判空，跟原来一样
-                if walled[r][c] || mask != nil, let bead = nearest(lab, allowEmpty: false) { return bead }
+                // 限定了色号时，切零件认的豆子也可能是底色，跟 `classify` 一样看它像不像录入的色号
+                let isBead = walled[r][c] || (mask != nil && (legendLabs?.contains {
+                    GridCellSampler.deltaE(lab, $0) <= legendMissDeltaE
+                } ?? true))
+                if isBead, let bead = nearest(lab, allowEmpty: false) { return bead }
                 if let hit = memo[index] { return hit }
                 let best = nearest(lab, allowEmpty: true) ?? .empty
                 memo[index] = best
@@ -799,9 +813,12 @@ enum PartsCellClassifier {
         var deltaE: Double?
     }
 
+    /// - Parameter unmatchedBackgroundLab: 只在限定了色号时用。这一批格子本来不许判空，
+    ///   可要是跟录入的色号都差得远、又像底色，多半就是底色，还是判空
     private static func assignIdentities(
         clusters: [Cluster],
         backgroundLab: LabColor?,
+        unmatchedBackgroundLab: LabColor? = nil,
         anyColorLab: LabColor?,
         colorSystem: ColorSystem,
         legendColors: [BeadColor],
@@ -862,11 +879,22 @@ enum PartsCellClassifier {
                 return Identity(fill: .code(wide.0), role: .code(wide.0),
                                 hex: hex(of: cluster.lab), deltaE: wide.1)
             }
-            if let inLegend {
+            guard let inLegend else {
+                return Identity(fill: .empty, role: .empty, hex: hex(of: cluster.lab), deltaE: nil)
+            }
+            // 有全色库可比，图例里这个就是最近的了
+            if !fullTable.isEmpty {
                 return Identity(fill: .code(inLegend.0), role: .code(inLegend.0),
                                 hex: hex(of: cluster.lab), deltaE: inLegend.1)
             }
-            return Identity(fill: .empty, role: .empty, hex: hex(of: cluster.lab), deltaE: nil)
+            // 限定了色号，又跟哪个都不像。不硬套最近的那个：套上去就跟真的那些混成一组，
+            // 用户只能一格一格挑，颗数还会算进计划。
+            if let unmatchedBackgroundLab,
+               GridCellSampler.deltaE(cluster.lab, unmatchedBackgroundLab) <= emptyDeltaE {
+                return Identity(fill: .empty, role: .empty, hex: hex(of: cluster.lab), deltaE: nil)
+            }
+            return Identity(fill: .unidentified, role: .code(PartCellFill.unidentified.groupKey),
+                            hex: hex(of: cluster.lab), deltaE: nil)
         }
     }
 
@@ -952,9 +980,8 @@ enum PartsCellClassifier {
             .sorted { clusters[$0].count > clusters[$1].count }
         for index in big {
             guard case .code(let current) = identities[index].role else { continue }
-            // 限定了色号（没有全色库可去）时，没录入的颜色是硬套过来的，不让它占色号：
-            // 它格数多就排在前面，会把真正是这个颜色的那一类挤到别的色号上。
-            if fullTable.isEmpty, (identities[index].deltaE ?? 0) > legendMissDeltaE { continue }
+            // 「未识别」不是色号，几种颜色可以都在里面
+            if identities[index].fill == .unidentified { continue }
             let lab = clusters[index].lab
             if isFree(current, for: lab) {
                 taken[current, default: []].append(lab)

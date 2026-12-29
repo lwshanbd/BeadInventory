@@ -556,6 +556,16 @@ extension PartCellFill {
         case .code(let code): return code
         }
     }
+
+    /// `groupKey` 写在界面上的样子
+    static func label(forKey key: String) -> String {
+        switch key {
+        case empty.groupKey: return String(localized: "空")
+        case anyColor.groupKey: return String(localized: "任意色")
+        case unidentified.groupKey: return String(localized: "未识别")
+        default: return key
+        }
+    }
 }
 
 /// 一个零件（转过若干次之后）在板上真正占的那一块。

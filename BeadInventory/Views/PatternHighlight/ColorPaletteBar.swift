@@ -84,7 +84,7 @@ struct ColorPaletteBar: View {
                                 .background(Circle().fill(Theme.ColorToken.Text.onAccent))
                         }
                     }
-                Text(entry.code)
+                Text(PartCellFill.label(forKey: entry.code))
                     .font(.caption2)
                     .lineLimit(1)
                     .foregroundStyle(entry.isExtra || entry.isDone ? .secondary : .primary)

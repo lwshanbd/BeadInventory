@@ -1493,6 +1493,8 @@ struct PartCellBrushView: View {
                 let bead = bead(for: code)
                 let color = bead?.color ?? Theme.ColorToken.Surface.strong
                 colors[code] = color
+                // 「未识别」不是色号，不能拿来补格子
+                guard fill != .unidentified else { continue }
                 options.append(PaletteOption(key: code, fill: fill, label: code, color: color))
                 if let bead { candidates.append(bead) }
             case .anyColor:
