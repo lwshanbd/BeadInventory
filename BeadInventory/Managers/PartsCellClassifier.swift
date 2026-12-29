@@ -49,6 +49,8 @@ enum PartsCellClassifier {
     /// 没有出路时，图上十几种颜色会被整整齐齐地塞进仅剩的那几个色号里，
     /// 而且**塞进同一个色号的几类在核对页会合成一组**，用户连「整类改掉」都做不到，
     /// 只能一格一格挑 —— 这正是这条阈值要挡住的下场。
+    ///
+    /// 例外是用户自己打开了「仅匹配已录入的色号」（`legendOnly`）：不走这条出路，几类颜色可能因此同号。
     private static let legendMissDeltaE: Double = 16
 
     /// 在图上某一点取色，返回 `RRGGBB`。
@@ -171,13 +173,12 @@ enum PartsCellClassifier {
         // 图例解释不了的那几类要去全色库兜底。兜底的范围按体系收窄，理由见 `matchableColors`。
         // 图例必须拿**没收窄的**色库去翻：图例里写了 P6，它就得认得出来。
         // 用户选了「仅匹配已录入的色号」就不给兜底的范围：每一类都落到图例里最近的那个。
-        // 这时几类颜色可能同号。`separateDistinctClusters` 只会在够近的图例色里换，
-        // 不会为了分开它们挪到一个差得很远的色号上。
+        // 这时几类颜色可能同号，`separateDistinctClusters` 只在够近的图例色里换，换不了就让它们同号。
         let restricted = legendOnly && !legend.colors.isEmpty
         let matchable = restricted
             ? []
             : matchableColors(availableColors, legendColors: legend.colors, colorSystem: colorSystem)
-        let legendLabs = restricted ? legend.colors.compactMap { GridCellSampler.lab(forHex: $0.colorHex) } : nil
+        let legendLabs = restricted ? Self.legendLabs(legend.colors) : nil
 
         // 第一趟：把每个零件切格、量出每格的颜色
         var fittedParts: [BeadPart] = []
@@ -670,6 +671,8 @@ enum PartsCellClassifier {
     /// 自相矛盾的表：同一个颜色，这块叫 H7，旁边那块叫 H8。沿用整张图纸那份调色板，
     /// 「同一种颜色全图同一个色号」才成立。
     ///
+    /// - Parameter legendLabs: 限定了色号时传图例色（`legendLabs(_:)`），跟 `classify` 用同一份标准：
+    ///   拿调色板里图上量到的颜色比的话，同一种镂空别处判成空，补判的这块会判成豆子。
     /// - Returns: `nil` = 没有调色板可沿用，或者这一块的图根本没抠出来。
     ///   两种都得让调用方自己决定怎么跟用户说，不能在这儿默默返回一片空格子 ——
     ///   那跟「这块真的全是背景」在数据上分不开。
@@ -677,7 +680,7 @@ enum PartsCellClassifier {
         work: PartsWorkImage,
         part: BeadPart,
         palette: [PartsPaletteEntry],
-        legendOnly: Bool = false
+        onlyNear legendLabs: [LabColor]? = nil
     ) -> BeadPart? {
         let table: [(lab: LabColor, fill: PartCellFill)] = palette.compactMap { entry in
             guard let lab = GridCellSampler.lab(forHex: entry.hex) else { return nil }
@@ -694,9 +697,8 @@ enum PartsCellClassifier {
         // 底色取调色板里「空」那一类的颜色 —— 这块重判沿用的就是整张图纸那次的结论。
         let labs = modes.map { row in row.map { $0 >= 0 ? QuantizedRGB.labTable[Int($0)] : nil } }
         let emptyLab = palette.first { $0.role == .empty }.flatMap { GridCellSampler.lab(forHex: $0.hex) }
-        // 限定了色号时，调色板里除了「空」就是全部能用的颜色
         let walled = enclosedLightCells(bitmap: bitmap, part: part, labs: labs, backgroundLab: emptyLab,
-                                        onlyNear: legendOnly ? table.filter { $0.fill != .empty }.map(\.lab) : nil)
+                                        onlyNear: legendLabs)
 
         func nearest(_ lab: LabColor, allowEmpty: Bool) -> PartCellFill? {
             var best: PartCellFill?
@@ -732,6 +734,11 @@ enum PartsCellClassifier {
             }
         }
         return updated
+    }
+
+    /// 限定了色号时，拿来跟浅色格子比的颜色。图例一个都对不上时是 nil，等于没限定。
+    static func legendLabs(_ colors: [BeadColor]) -> [LabColor]? {
+        colors.isEmpty ? nil : colors.compactMap { GridCellSampler.lab(forHex: $0.colorHex) }
     }
 
     // MARK: - 聚类
@@ -945,6 +952,9 @@ enum PartsCellClassifier {
             .sorted { clusters[$0].count > clusters[$1].count }
         for index in big {
             guard case .code(let current) = identities[index].role else { continue }
+            // 限定了色号（没有全色库可去）时，没录入的颜色是硬套过来的，不让它占色号：
+            // 它格数多就排在前面，会把真正是这个颜色的那一类挤到别的色号上。
+            if fullTable.isEmpty, (identities[index].deltaE ?? 0) > legendMissDeltaE { continue }
             let lab = clusters[index].lab
             if isFree(current, for: lab) {
                 taken[current, default: []].append(lab)

@@ -627,7 +627,7 @@ struct PartsSheetFlowView: View {
             self.anyColorHex = saved.anyColorHex
             self.legendOnly = saved.legendOnly ?? false
             self.anyColorCode = saved.anyColorCode
-            self.legendUsage = saved.legendUsage ?? project.beadUsage
+            self.legendUsage = inventoryManager.legendUsage(of: project, sheet: saved)
             self.syncedCellCounts = saved.syncedCellCounts
         case .loaded(let saved):
             // 只补齐，**不截断**。这台设备上的原图可能比存档里的张数少（原图不走 iCloud，
@@ -676,8 +676,8 @@ struct PartsSheetFlowView: View {
             // 一套已经不存在的板子的松紧排，而不是用户当前的偏好。
             self.boardSpacing = live.isEmpty ? nil : (saved.boardSpacing ?? .tight)
 
-            // 老图纸没有另存过 AI 那份用量，这时计划里的还是它，拷一份过来。
-            let legend = saved.legendUsage ?? project.beadUsage
+            // 上次出去之后，用户可能在计划里补了色号
+            let legend = inventoryManager.legendUsage(of: project, sheet: saved)
             self.legendUsage = legend
             self.syncedCellCounts = saved.syncedCellCounts
             self.assembled = Set(saved.assembledPartIds ?? []).intersection(liveIds)
@@ -733,6 +733,14 @@ struct PartsSheetFlowView: View {
     /// 那时候计划还没被这一趟同步改过。
     private var legend: [BeadUsage] {
         legendUsage ?? project.beadUsage
+    }
+
+    /// 录入的色号里，色库认得的那些
+    private var legendColors: [BeadColor] {
+        let (codes, colors) = inventoryManager.judgingPalette(for: legend, system: project.colorSystem)
+        return PartsCellClassifier.resolveLegend(
+            codes: codes, availableColors: colors, colorSystem: project.colorSystem
+        ).colors
     }
 
     /// 上一步 AI 读色号表得到的「这张图纸每个色号多少颗」。核对颜色那屏拿它当参照，
@@ -1062,8 +1070,7 @@ struct PartsSheetFlowView: View {
         let snapshot = parts
         let currentROI = roi
         let colorSystem = project.colorSystem
-        let legend = self.legend.map(\.colorCode)
-        let colors = inventoryManager.beadColors
+        let (legend, colors) = inventoryManager.judgingPalette(for: self.legend, system: colorSystem)
         let base = emptyHex
         let any = anyColorHex
         let legendOnly = self.legendOnly
@@ -1414,11 +1421,7 @@ struct PartsSheetFlowView: View {
                     emptyHex: tracked($emptyHex),
                     anyColorHex: tracked($anyColorHex),
                     legendOnly: tracked($legendOnly),
-                    legendColorCount: PartsCellClassifier.resolveLegend(
-                        codes: legend.map(\.colorCode),
-                        availableColors: inventoryManager.beadColors,
-                        colorSystem: project.colorSystem
-                    ).colors.count,
+                    legendColorCount: legendColors.count,
                     onContinue: { requestClassification() },
                     // 非 nil 就是「判过色了」。原样回去，一格都不重算。
                     onKeepExisting: hasClassified
@@ -1445,7 +1448,10 @@ struct PartsSheetFlowView: View {
     /// 清单里给判过色的零件添了格子：按上次定下来的那套颜色给它重判一遍，
     /// 调用方只拿新添那几格的，核对过的留着。没判过色，或者取不到图时返回 nil。
     private func judgeColors(_ part: BeadPart) -> BeadPart? {
-        pages.work(for: part).flatMap { PartsCellClassifier.reclassify(work: $0, part: part, palette: palette, legendOnly: legendOnly) }
+        let legendLabs = legendOnly ? PartsCellClassifier.legendLabs(legendColors) : nil
+        return pages.work(for: part).flatMap {
+            PartsCellClassifier.reclassify(work: $0, part: part, palette: palette, onlyNear: legendLabs)
+        }
     }
 
     // MARK: - 每张图纸各自的那一份
@@ -1610,11 +1616,11 @@ struct PartsSheetFlowView: View {
         let table = palette
         let currentROI = roi
         let colorSystem = project.colorSystem
-        let legend = self.legend.map(\.colorCode)
-        let colors = inventoryManager.beadColors
+        let (legend, colors) = inventoryManager.judgingPalette(for: self.legend, system: colorSystem)
         let base = emptyHex
         let any = anyColorHex
         let legendOnly = self.legendOnly
+        let legendLabs = legendOnly ? PartsCellClassifier.legendLabs(legendColors) : nil
         let fillsMasks = alignsSheet, all = parts
         let judged = await Task.detached(priority: .userInitiated) { () -> [BeadPart] in
             let pending = fillsMasks ? PartsSheetGrid.fillMissingMasks(pending, all: all, pages: source) : pending
@@ -1630,7 +1636,7 @@ struct PartsSheetFlowView: View {
             }
             return pending.map { part in
                 source.work(for: part).flatMap {
-                    PartsCellClassifier.reclassify(work: $0, part: part, palette: table, legendOnly: legendOnly)
+                    PartsCellClassifier.reclassify(work: $0, part: part, palette: table, onlyNear: legendLabs)
                 } ?? part
             }
         }.value

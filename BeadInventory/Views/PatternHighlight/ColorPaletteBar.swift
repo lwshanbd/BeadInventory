@@ -21,7 +21,7 @@ struct ColorPaletteBar: View {
         /// 这个色号已经标过「拼完了」。角上挂个勾，色号本身压淡一档。
         let isDone: Bool
         /// 这颗豆子长什么样。**由调用方查好再传进来**：色号→颜色这件事按色号体系分流
-        /// （MARD 走 `findColor(byMardCode:)`，别的走 `findColor(byCode:preferSystem:)`），
+        /// （`InventoryManager.findColor(inCell:system:)`），
         /// 这里自己扫一遍 `availableColors` 会跟核对页查出不同的颜色 ——
         /// 同一个色号在两屏上显示成两种颜色，用户只会以为自己看错了。
         let color: Color

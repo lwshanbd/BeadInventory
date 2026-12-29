@@ -147,17 +147,10 @@ struct SinglePatternHighlightStepView: View {
     }
 
     /// 色号 → 色库里那颗豆子的颜色。
-    ///
-    /// **MARD 不能走 `findColor(byCode:preferSystem:)`** —— 那个重载在 `preferSystem == .mard`
-    /// 时直接返回 nil（MARD 那一路留给了 `findColor(byMardCode:)`），走错的话 MARD 图纸上
-    /// 每个色号的小圆点都是灰的。核对页 (`PartsColorReviewStepView.bead(for:)`) 就是这么分流的，
-    /// 两屏必须用同一套规则，否则同一个色号在两屏上是两种颜色。
+    /// 每一屏都走 `findColor(inCell:system:)`，否则同一个色号在两屏上是两种颜色。
     private func color(for code: String) -> Color {
-        let system = currentProject.colorSystem
-        let bead = system == .mard
-            ? inventoryManager.findColor(byMardCode: code)
-            : inventoryManager.findColor(byCode: code, preferSystem: system)
-        return bead?.color ?? Theme.ColorToken.Surface.subtle
+        inventoryManager.findColor(inCell: code, system: currentProject.colorSystem)?.color
+            ?? Theme.ColorToken.Surface.subtle
     }
 
     var body: some View {

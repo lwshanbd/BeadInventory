@@ -4659,28 +4659,7 @@ class InventoryManager: ObservableObject {
             return nil
         }
 
-        let colorSystem = sheet.colorSystem
-        // 格子里的码按图纸自己的体系解释。MARD 不能走 `findColor(byCode:preferSystem:)`：
-        // 那个重载在 preferSystem 为 .mard 时一律返回 nil，MARD 自己那一路是 `findColor(byMardCode:)`。
-        // 非 MARD 那一路只查预设色，自定义色号要单独兜一下。
-        // 两边都不用 `findColor(byCode:)`：它跨品牌查，卡卡的 B11（黑）会被查成 MARD 的 B11（橄榄绿）。
-        func resolveInSheetSystem(_ code: String) -> String? {
-            if colorSystem == .mard { return findColor(byMardCode: code)?.mardCode }
-            return findColor(byCode: code, preferSystem: colorSystem)?.mardCode
-                ?? getCustomColor(byCode: code)?.mardCode
-        }
-        let derived = PartsSheetUsage.beadUsage(
-            from: counts,
-            anyColorCode: sheet.anyColorCode ?? PartsSheetUsage.anyColorCode
-        ) { code, source in
-            switch source {
-            case .cellCode:
-                return resolveInSheetSystem(code)
-            case .anyColor:
-                // 任意色约定落在自定义色号上，先认自定义色号，再按图纸体系兜底。
-                return getCustomColor(byCode: code)?.mardCode ?? resolveInSheetSystem(code)
-            }
-        }
+        let derived = plannedUsage(from: counts, sheet: sheet)
 
         // 格子全是空的：这张图纸一颗豆子都数不出来，多半是判色出了问题，不拿它清空计划。
         guard !derived.isEmpty else { return nil }
@@ -4705,6 +4684,66 @@ class InventoryManager: ObservableObject {
             logWarning("planned_usage_sync_not_persisted", metadata: metadata)
         }
         return counts
+    }
+
+    /// 格子颗数换算成计划用量
+    private func plannedUsage(from counts: [String: Int], sheet: BeadPartsSheet) -> [BeadUsage] {
+        PartsSheetUsage.beadUsage(
+            from: counts,
+            anyColorCode: sheet.anyColorCode ?? PartsSheetUsage.anyColorCode
+        ) { code, source in
+            let inSheet = findColor(inCell: code, system: sheet.colorSystem)?.mardCode
+            switch source {
+            case .cellCode:
+                return inSheet
+            case .anyColor:
+                // 任意色约定落在自定义色号上，先认自定义色号，再按图纸体系兜底。
+                return getCustomColor(byCode: code)?.mardCode ?? inSheet
+            }
+        }
+    }
+
+    /// 拼图格子里写的色号是哪颗豆子。格子里存的是图纸自己体系的显示码。
+    ///
+    /// MARD 不能走 `findColor(byCode:preferSystem:)`：那个重载在 preferSystem 为 .mard 时一律返回 nil，
+    /// MARD 自己那一路是 `findColor(byMardCode:)`。非 MARD 那一路只查预设色，自定义色号要单独兜一下。
+    /// 两边都不用 `findColor(byCode:)`：它跨品牌查，卡卡的 B11（黑）会被查成 MARD 的 B11（橄榄绿）。
+    func findColor(inCell code: String, system: ColorSystem) -> BeadColor? {
+        if system == .mard { return findColor(byMardCode: code) }
+        return findColor(byCode: code, preferSystem: system) ?? getCustomColor(byCode: code)?.toBeadColor()
+    }
+
+    /// 判色用的色号表和色库。录入了的自定义色号要认得出来，所以加进色库；没录入的不加，
+    /// 免得去全色库找的时候冒出来。
+    ///
+    /// 自定义色号跟这个体系的预设重名时不加：格子里只写色号，分不出是哪一个，扣库存会扣错。
+    /// 「任意色」也不加，它不是一种颜色。
+    func judgingPalette(for usage: [BeadUsage], system: ColorSystem) -> (codes: [String], colors: [BeadColor]) {
+        var custom: [BeadColor] = []
+        let codes = usage.map { usage -> String in
+            guard let bead = findColor(byMardCode: usage.colorCode),
+                  bead.mardCode.hasPrefix("#"),
+                  bead.mardCode != "#\(PartsSheetUsage.anyColorCode)",
+                  findColor(inCell: bead.displayCode(for: system), system: system)?.id == bead.id
+            else { return usage.colorCode }
+            if !custom.contains(where: { $0.id == bead.id }) { custom.append(bead) }
+            return bead.mardCode
+        }
+        return (codes, beadColors + custom)
+    }
+
+    /// 多零件图纸的色号表：扫描时读的那份，加上用户后来在计划里补的色号。
+    ///
+    /// 计划用量换成格子颗数以后，计划里既有判色认出来的，也有用户自己补的。
+    /// 上次同步时格子里没有的那些才是他补的，不能整份并进来。
+    func legendUsage(of project: ProjectRecord, sheet: BeadPartsSheet) -> [BeadUsage] {
+        // 还没换过，计划里的就是用户录入的
+        guard let legend = sheet.legendUsage, let counts = sheet.syncedCellCounts else { return project.beadUsage }
+        func canonical(_ usage: BeadUsage) -> String {
+            findColor(byMardCode: usage.colorCode)?.mardCode ?? usage.colorCode
+        }
+        let known = Set((legend + plannedUsage(from: counts, sheet: sheet)).map(canonical))
+        return legend + project.beadUsage.filter { !known.contains(canonical($0)) }
     }
 
     /// 撤销「按格子颗数更新用量」时，把计划的用量写回去。不记历史（撤销路径自己管）。

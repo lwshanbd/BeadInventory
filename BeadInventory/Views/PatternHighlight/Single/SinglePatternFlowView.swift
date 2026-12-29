@@ -236,11 +236,7 @@ struct SinglePatternFlowView: View {
                                 // 单图纸没有「任意色」这一档，所以这个 binding 永远不会被写。
                                 anyColorHex: .constant(nil),
                                 legendOnly: tracked($legendOnly),
-                                legendColorCount: PartsCellClassifier.resolveLegend(
-                                    codes: project.beadUsage.map(\.colorCode),
-                                    availableColors: inventoryManager.beadColors,
-                                    colorSystem: project.colorSystem
-                                ).colors.count,
+                                legendColorCount: legendColorCount,
                                 onContinue: { requestClassification() },
                                 showsAnyColor: false,
                                 emptyHint: "图纸上没有豆子的那一片留白",
@@ -418,6 +414,14 @@ struct SinglePatternFlowView: View {
                 pruneDoneColors(against: first)
             }
         )
+    }
+
+    /// 录入的色号里，色库认得的有几个
+    private var legendColorCount: Int {
+        let (codes, colors) = inventoryManager.judgingPalette(for: project.beadUsage, system: project.colorSystem)
+        return PartsCellClassifier.resolveLegend(
+            codes: codes, availableColors: colors, colorSystem: project.colorSystem
+        ).colors.count
     }
 
     /// 图纸色号表里写的「每个色号多少颗」（`beadUsage`，扫描图纸时就有了）。
@@ -873,8 +877,7 @@ struct SinglePatternFlowView: View {
         let snapshot = sheet
         let area = sheet.gridRect ?? sheet.bounds
         let colorSystem = project.colorSystem
-        let legend = project.beadUsage.map(\.colorCode)
-        let colors = inventoryManager.beadColors
+        let (legend, colors) = inventoryManager.judgingPalette(for: project.beadUsage, system: project.colorSystem)
         let base = emptyHex
         let legendOnly = self.legendOnly
         busy = String(localized: "正在看每格什么颜色…")

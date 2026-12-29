@@ -512,10 +512,8 @@ struct PartsAssemblyStepView: View {
             for row in part.cells {
                 for cell in row {
                     guard case .code(let code) = cell, result[code] == nil else { continue }
-                    let bead = colorSystem == .mard
-                        ? inventoryManager.findColor(byMardCode: code)
-                        : inventoryManager.findColor(byCode: code, preferSystem: colorSystem)
-                    result[code] = bead?.color ?? Theme.ColorToken.Surface.strong
+                    result[code] = inventoryManager.findColor(inCell: code, system: colorSystem)?.color
+                        ?? Theme.ColorToken.Surface.strong
                 }
             }
         }

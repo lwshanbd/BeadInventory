@@ -1361,18 +1361,9 @@ struct PartsColorReviewStepView: View {
         }
     }
 
-    /// 色号 → 色库里那颗豆子。
-    ///
-    /// **MARD 不能走 `findColor(byCode:preferSystem:)`** —— 那个重载在
-    /// `preferSystem == .mard` 时会跳过整段匹配直接返回 nil（它只负责「别跨品牌乱碰」，
-    /// MARD 自己那一路留给了 `findColor(byMardCode:)`）。之前这里一律走前者，
-    /// 于是 MARD 图纸上每一个色号的小方块都取不到颜色，全成了一片黑。
-    ///
-    /// 判色那步存进 `cells` 的就是 `displayCode(for: colorSystem)`，所以这里按体系分流。
+    /// 色号 → 色库里那颗豆子
     private func bead(for code: String) -> BeadColor? {
-        colorSystem == .mard
-            ? inventoryManager.findColor(byMardCode: code)
-            : inventoryManager.findColor(byCode: code, preferSystem: colorSystem)
+        inventoryManager.findColor(inCell: code, system: colorSystem)
     }
 
     private func color(for fill: PartCellFill) -> Color {
